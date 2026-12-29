@@ -1,0 +1,354 @@
+"use strict";
+const $ = s => document.querySelector(s);
+const guarda = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem espaço: segue sem rascunho */ } };
+const le = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const vazio = () => ({
+  id: "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+  cliente: "", regioes: [], formato: "vertical", titulo1: "Sua cotação,", titulo2: "sem letra miúda.",
+  fecho: "Por que não olhar só o preço: a opção mais barata pode custar mais no uso, ou deixar de fora o hospital que você quer.",
+  servicos: true, faixas: true, txt: {}, planos: [], rede: {}, avisos: [], perfil: { ...PERFIL, ...le("perfil") },
+});
+let e = { ...vazio(), ...le("rascunho") };
+let abertos = new Set();
+
+/* ------------------------------------------------------------ avisos */
+let relogio;
+function avisa(t, tempo = 6000) {
+  $("#aviso").textContent = t;
+  clearTimeout(relogio);
+  if (tempo) relogio = setTimeout(() => { $("#aviso").textContent = ""; }, tempo);
+}
+/* Pergunta de sim ou não, dentro da própria página */
+function pergunta(texto, sim) {
+  const d = $("#pergunta");
+  $("#perguntaTexto").textContent = texto;
+  $("#perguntaSim").textContent = sim;
+  return new Promise(ok => {
+    let r = false;
+    $("#perguntaSim").onclick = () => { r = true; d.close(); };
+    $("#perguntaNao").onclick = () => d.close();
+    d.onclose = () => ok(r);
+    d.showModal();
+  });
+}
+
+/* O leitor de PDF roda à parte. Na primeira vez em cada aparelho ele precisa ser baixado (uns 30 MB). */
+let leitor, esperas = new Map(), nLeitura = 0, leitorPronto = false;
+function chamaLeitor(pdf) {
+  leitor ||= (async () => {
+    const r = await fetch("leitor.txt");
+    if (!r.ok) throw new Error("Não consegui carregar o leitor de PDF.");
+    const w = new Worker("leitor-web.js");
+    const falhou = () => { esperas.forEach(x => x.erro(new Error("O leitor de PDF parou. Tente de novo."))); esperas.clear(); leitor = null; };
+    w.onerror = falhou;
+    w.onmessage = ({ data }) => { const x = esperas.get(data.id); esperas.delete(data.id); if (data.detalhe) console.error(data.detalhe); if (!data.erro) leitorPronto = true; data.erro ? x?.erro(new Error(data.erro)) : x?.ok(data.ok); };
+    return { w, codigo: await r.text() };
+  })().catch(x => { leitor = null; throw x; });
+  return leitor.then(({ w, codigo }) => new Promise((ok, erro) => {
+    const id = ++nLeitura;
+    esperas.set(id, { ok, erro });
+    setTimeout(() => { if (esperas.delete(id)) { leitor = null; w.terminate(); erro(new Error(window.Aparelho ? "A leitura demorou demais. Tente de novo." : "A leitura demorou demais. Confira a internet e tente de novo.")); } }, 180000);
+    w.postMessage({ id, codigo, pdf }, pdf ? [pdf] : []); }));
+}
+
+/* ------------------------------------------------------------ cotação */
+let seq = Date.now();
+const novoPlano = d => ({
+  id: "p" + seq++, ativo: true, destaque: false, operadora: "", produto: "", tipo: "", nome: "", acomodacao: "", coparticipacao: "", regras_copart: [],
+  carencia: null, colCarencia: 0, area: null, mes: "", precos: [], total: null, conferido: true,
+  rede: { hospitais: [], clinicas: [], laboratorios: [] }, redeExtra: "", txt: {}, ...d,
+});
+function comparaVidas() {
+  const grupos = new Set(e.planos.filter(p => p.origem).map(p => p.precos.map(x => `${x.faixa}:${x.vidas}`).join("|")));
+  return grupos.size > 1 ? ["As cotações têm vidas ou idades diferentes. Confira se são todas do mesmo cliente."] : [];
+}
+async function lerArquivos(lista) {
+  const solta = $("#solta"), texto = solta.querySelector("b"), antes = texto.textContent, dica = solta.querySelector("span"), dicaAntes = dica.textContent;
+  let leu = false;
+  solta.classList.add("lendo");
+  for (const [i, arq] of [...lista].entries()) {
+    texto.textContent = `Lendo ${arq.name}${lista.length > 1 ? ` (${i + 1} de ${lista.length})` : ""}…`;
+    dica.textContent = leitorPronto ? "" : window.Aparelho ? "Preparando o leitor…" : "Preparando o leitor. Na primeira vez neste aparelho pode levar até um minuto.";
+    try {
+      const bytes = await arq.arrayBuffer();
+      if (!new TextDecoder("latin1").decode(bytes.slice(0, 1024)).includes("%PDF")) throw new Error("este arquivo não é um PDF.");
+      const d = await chamaLeitor(bytes);
+      e.avisos = e.avisos.filter(a => a.arq !== arq.name);
+      d.avisos.forEach(t => e.avisos.push({ arq: arq.name, t }));
+      if (d.planos.length) {
+        const nomes = d.planos.map(p => `${p.operadora} ${p.produto}`).join(", ");
+        e.avisos.push({ arq: arq.name, ok: d.planos.every(p => p.conferido), t: d.planos.every(p => p.conferido)
+          ? `${nomes}: li os preços e a soma bate com o total da cotação.` : `${nomes}: confira os preços antes de enviar.` });
+      }
+      // reler a mesma cotação, mesmo com outro nome de arquivo, substitui as opções em vez de duplicar
+      const marca = p => norm([p.operadora, p.nome, p.tabela, p.mes, ...p.precos.map(x => x.faixa + x.vidas)].join(" "));
+      const novas = new Set(d.planos.map(marca));
+      e.planos = e.planos.filter(p => p.origem !== arq.name && !(p.origem && novas.has(marca(p))));
+      d.planos.forEach(p => e.planos.push(novoPlano({ ...p, origem: arq.name })));
+      if (!e.cliente && !/^(proposta|cota|simula)/i.test(arq.name)) e.cliente = arq.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").replace(/\s*\(\d+\)$/, "").trim();
+      if (d.planos.some(p => !p.tipo)) e.avisos.push({ arq: arq.name, t: `${arq.name}: não achei o tipo do plano (empresarial ou pessoa física). Escolha em cada opção.` });
+      const semRede = d.planos.filter(p => !p.rede.hospitais.length).map(p => `${p.operadora} ${p.produto}`);
+      if (semRede.length) e.avisos.push({ arq: arq.name, t: `${semRede.join(", ")}: não encontrei a rede de hospitais nesta cotação. Se precisar, escreva os hospitais na opção.` });
+      leu ||= d.planos.length > 0;
+    } catch (x) { e.avisos.push({ arq: arq.name, t: `${arq.name}: ${x.message}` }); }
+  }
+  texto.textContent = antes;
+  dica.textContent = dicaAntes;
+  solta.classList.remove("lendo");
+  tudo();
+  if (leu) abreGuia(1);
+}
+
+/* ------------------------------------------------------------ editor */
+const TIPOS_PLANO = ["Empresarial (MEI)", "Empresarial", "Pessoa física", "Coletivo por adesão"];
+const volta = (c, id) => `<button type="button" class="volta" data-volta="${c}" data-id="${id}" title="Voltar ao texto automático">automático</button>`;
+const entrada = (p, c, nome, area) => `<label>${nome}${volta(c, p.id)}${area ? `<textarea rows="2" data-c="${c}" data-id="${p.id}"></textarea>` : `<input data-c="${c}" data-id="${p.id}">`}</label>`;
+
+function desenhaPlanos() {
+  $("#planos").innerHTML = e.planos.map((p, i) => `<details class="plano ${p.destaque ? "destaque" : ""}" data-id="${p.id}" ${abertos.has(p.id) ? "open" : ""}>
+    <summary><input type="checkbox" data-ativo="${p.id}" ${p.ativo ? "checked" : ""} aria-label="Mostrar na arte"><span class="n"><span data-nome="${p.id}"></span><small data-resumo="${p.id}"></small></span></summary>
+    <div class="corpo">
+      <div class="ferramentas"><button data-destaque="${p.id}" aria-pressed="${p.destaque}">Minha leitura</button>
+        <button data-sobe="${p.id}" ${i ? "" : "disabled"}>Subir</button><button data-desce="${p.id}" ${i < e.planos.length - 1 ? "" : "disabled"}>Descer</button><button data-remove="${p.id}">Remover</button></div>
+      <div class="dupla">${entrada(p, "operadora", "Operadora")}${entrada(p, "titulo", "Produto")}
+        <label>Tipo do plano${volta("tipo", p.id)}<select data-c="tipo" data-id="${p.id}"><option value="">Não informado</option>${TIPOS_PLANO.map(t => `<option>${t}</option>`).join("")}</select></label>${entrada(p, "legenda", "Frase em dourado")}</div>
+      ${p.precos.map((x, k) => `<div class="preco-linha"><label>Faixa etária<input data-preco="faixa" data-k="${k}" data-id="${p.id}" value="${esc(x.faixa)}"></label>
+        <label>Vidas<input type="number" min="0" data-preco="vidas" data-k="${k}" data-id="${p.id}" value="${esc(x.vidas)}"></label>
+        <label>Valor por vida<input inputmode="decimal" data-preco="valor" data-k="${k}" data-id="${p.id}" value="${x.valor == null ? "" : esc(Number(x.valor).toFixed(2).replace(".", ","))}"></label>
+        <button data-tira="${k}" data-id="${p.id}" aria-label="Remover faixa">×</button></div>`).join("")}
+      <button class="link" data-faixa="${p.id}">Adicionar faixa etária</button>
+      ${entrada(p, "notaPreco", "Observação do preço (ex.: a partir da 7ª mensalidade, R$ 486,01)")}
+      <div class="dupla">${entrada(p, "acomodacao", "Acomodação")}${entrada(p, "coparticipacao", "Coparticipação")}</div>
+      ${p.carencia ? `<label>Situação do cliente para carência<select data-col="${p.id}">${p.carencia.colunas.map((c, k) => `<option value="${k}" ${k === p.colCarencia ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>` : ""}
+      ${entrada(p, "carencia", "Carência", 1)}
+      ${entrada(p, "atencao", "Ponto de atenção", 1)}
+      <div class="chips" data-chips="${p.id}"></div>
+      <label>Outros itens da rede (um por linha)<textarea rows="2" data-extra="${p.id}">${esc(p.redeExtra)}</textarea></label>
+    </div></details>`).join("") || `<p class="dica">As opções aparecem aqui depois que você colocar a cotação.</p>`;
+}
+
+function catalogo() {
+  const m = new Map();
+  for (const p of e.planos) for (const tipo in TIPOS) for (const i of p.rede[tipo]) {
+    const k = chave(tipo, i);
+    if (!m.has(k)) m.set(k, { k, tipo, i, planos: [] });
+    const nomes = m.get(k).planos, nome = nomeCompleto(p, e);
+    if (!nomes.includes(nome)) nomes.push(nome);
+  }
+  return [...m.values()];
+}
+function desenhaRede() {
+  const cat = catalogo(), marcados = cat.filter(c => c.k in e.rede);
+  $("#secaoRede").hidden = !cat.length;
+  $("#resumoRegioes").textContent = e.regioes.length ? `Regiões: ${[...new Set(e.regioes.map(local))].join(", ")}.` : "Nenhuma região escolhida.";
+  $("#escolhidos").innerHTML = marcados.length ? `<p class="dica">Na arte (${marcados.length}). Você pode ajustar o texto:</p>` + marcados.map(c =>
+    `<div class="escolhido"><input data-rotulo="${esc(c.k)}" aria-label="Texto na arte" value="${esc(e.rede[c.k] || rotulo(c.i, e.servicos))}"><button data-desmarca="${esc(c.k)}" aria-label="Desmarcar">×</button></div>`).join("") : "";
+}
+
+/* ------------------------------------------------------------ perguntas: regiões e hospitais */
+let passo = 1;
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+function abreGuia(n) {
+  if (!catalogo().length) return avisa("Esta cotação não trouxe a rede credenciada.");
+  passo = n;
+  $("#busca").value = "";
+  desenhaGuia();
+  if (!$("#guia").open) $("#guia").showModal();
+  $("#guiaLista").scrollTop = 0;
+}
+function desenhaGuia() {
+  const cat = catalogo(), y = $("#guiaLista").scrollTop;
+  $("#guiaPasso").textContent = `Passo ${passo} de 2`;
+  $("#busca").hidden = passo === 1;
+  $("#guiaVolta").textContent = passo === 1 ? "Fechar" : "Voltar";
+  $("#guiaSegue").textContent = passo === 1 ? "Ver hospitais" : "Montar comparativo";
+  $("#guiaLista").innerHTML = passo === 1 ? listaRegioes(cat) : listaHospitais(cat);
+  $("#guiaLista").scrollTop = y;
+  contaGuia(cat);
+}
+function contaGuia(cat) {
+  const n = passo === 1 ? e.regioes.length : cat.filter(c => c.k in e.rede).length;
+  $("#guiaConta").textContent = passo === 1 ? plural(n, "região escolhida", "regiões escolhidas") : plural(n, "item na arte", "itens na arte");
+  $("#guiaSegue").disabled = passo === 1 && !n;
+}
+function listaRegioes(cat) {
+  $("#guiaTitulo").textContent = "Quais são as regiões de interesse?";
+  $("#guiaDica").textContent = "Depois eu mostro só os hospitais dessas regiões.";
+  const regs = new Map();
+  for (const c of cat) { const r = regs.get(c.i.regiao) || { hospitais: 0, clinicas: 0, laboratorios: 0 }; r[c.tipo]++; regs.set(c.i.regiao, r); }
+  const nomes = [...regs.keys()].filter(r => !/v[áa]rias regi/i.test(r));
+  const cidades = [...new Set(nomes.map(cidade))].sort((a, b) => (b === "Rio de Janeiro") - (a === "Rio de Janeiro") || a.localeCompare(b, "pt"));
+  const ficha = (r, nome) => {
+    const n = regs.get(r), q = n.hospitais ? plural(n.hospitais, "hospital", "hospitais") : n.clinicas ? plural(n.clinicas, "clínica", "clínicas") : plural(n.laboratorios, "laboratório", "laboratórios");
+    return `<label><input type="checkbox" data-regiao="${esc(r)}" ${e.regioes.includes(r) ? "checked" : ""}><span>${esc(nome)} <small>${q}</small></span></label>`;
+  };
+  const doLugar = c => nomes.filter(r => cidade(r) === c).sort((a, b) => /outras regi/i.test(a) - /outras regi/i.test(b) || a.localeCompare(b, "pt"));
+  const comZonas = cidades.filter(c => doLugar(c).length > 1), soltas = cidades.filter(c => doLugar(c).length === 1);
+  return comZonas.map(c => `<h3>${esc(c)}</h3><div class="regioes">${doLugar(c).map(r => ficha(r, r.slice(c.length + 3))).join("")}</div>`).join("")
+    + (soltas.length ? `<h3>${comZonas.length ? "Outras cidades" : "Cidades"}</h3><div class="regioes">${soltas.map(c => ficha(doLugar(c)[0], /outras regi|interior/i.test(doLugar(c)[0]) ? c : doLugar(c)[0])).join("")}</div>` : "");
+}
+function listaHospitais(cat) {
+  $("#guiaTitulo").textContent = "Quais hospitais aparecem na cotação?";
+  $("#guiaDica").textContent = "Cada opção vai mostrar só os que ela cobre.";
+  const busca = norm($("#busca").value), nomes = new Set(e.planos.map(p => nomeCompleto(p, e)));
+  const lista = cat.filter(c => naRegiao(e, c.i.regiao) && (!busca || norm(c.i.nome).includes(busca)));
+  let h = "";
+  for (const tipo in TIPOS) {
+    const doTipo = lista.filter(c => c.tipo === tipo);
+    if (!doTipo.length) { if (tipo === "hospitais" && !busca) h += `<p class="dica">Não há hospitais nestas regiões. Volte e escolha outra.</p>`; continue; }
+    if (tipo !== "hospitais") h += `<h4>${TIPOS[tipo]}</h4>`;
+    for (const r of [...new Set(doTipo.map(c => c.i.regiao))]) {
+      const daqui = doTipo.filter(c => c.i.regiao === r), todos = daqui.every(c => c.k in e.rede);
+      h += `<h3>${esc(r)}<button type="button" data-todos="${tipo}|${esc(r)}" data-marca="${todos ? "" : "1"}">${todos ? "Desmarcar todos" : "Marcar todos"}</button></h3>` + daqui.map(c => {
+        const todas = c.planos.length === nomes.size;
+        return `<label class="item"><input type="checkbox" data-rede="${esc(c.k)}" ${c.k in e.rede ? "checked" : ""}><span>${esc(c.i.nome)}${servicos(c.i.servicos) ? `<small>${esc(servicos(c.i.servicos))}</small>` : ""}${nomes.size > 1 ? `<small class="cobre ${todas ? "" : "parcial"}">${todas ? "Em todas as opções" : "Só em " + esc(c.planos.join(", "))}</small>` : ""}</span></label>`;
+      }).join("");
+    }
+  }
+  return h || `<p class="dica">Nenhum resultado para essa busca.</p>`;
+}
+/* Hospital de região que saiu da escolha também sai da arte */
+function limpaForaDaRegiao() {
+  for (const c of catalogo()) if (c.k in e.rede && !naRegiao(e, c.i.regiao)) delete e.rede[c.k];
+}
+$("#guiaSegue").onclick = () => { if (passo === 1) { limpaForaDaRegiao(); abreGuia(2); } else $("#guia").close(); };
+$("#guiaVolta").onclick = () => { if (passo === 2) abreGuia(1); else $("#guia").close(); };
+$("#guia").addEventListener("close", () => { limpaForaDaRegiao(); tudo(); });
+
+/* Atualiza campos e prévia sem tirar o cursor de onde a pessoa está digitando */
+function sincroniza() {
+  const foco = document.activeElement, por = id => e.planos.find(p => p.id === id);
+  const poe = (el, v) => { if (el !== foco && el.value !== v) el.value = v; };
+  document.querySelectorAll("[data-g]").forEach(el => el.type === "checkbox" ? el.checked = e[el.dataset.g] : poe(el, e[el.dataset.g]));
+  document.querySelectorAll("[data-f]").forEach(el => poe(el, e.perfil[el.dataset.f] || ""));
+  document.querySelectorAll("[data-t]").forEach(el => poe(el, geral(e, el.dataset.t)));
+  document.querySelectorAll("[data-c]").forEach(el => poe(el, campo(por(el.dataset.id), el.dataset.c, e)));
+  document.querySelectorAll("[data-volta]").forEach(b => { b.hidden = !(b.dataset.volta in por(b.dataset.id).txt); });
+  document.querySelectorAll("[data-nome]").forEach(el => { el.textContent = nomeCompleto(por(el.dataset.nome), e); });
+  document.querySelectorAll("[data-resumo]").forEach(el => { const p = por(el.dataset.resumo), t = total(p); el.textContent = [t != null ? reais(t) + "/mês" : "sem preço", p.tabela].filter(Boolean).join(" · "); });
+  document.querySelectorAll("[data-chips]").forEach(el => { el.innerHTML = sugestoes(por(el.dataset.chips)).map(s => `<button data-sugere="${el.dataset.chips}">${esc(s)}</button>`).join(""); });
+  document.querySelectorAll("[data-formato]").forEach(b => b.setAttribute("aria-pressed", b.dataset.formato === e.formato));
+  $("#avisos").innerHTML = [...e.avisos, ...comparaVidas().map(t => ({ t }))].map(a => `<p class="${a.ok ? "ok" : ""}">${esc(a.t)}</p>`).join("");
+  const nada = !ativos(e).length;
+  $("#png").disabled = $("#pdf").disabled = nada;
+  previa();
+  guarda("rascunho", e);
+  agenda();
+}
+function previa() {
+  const alvo = $("#arte"), larg = e.formato === "horizontal" ? 1920 : 1080;
+  alvo.innerHTML = arteHtml(e).join("");
+  const z = Math.min(1, (alvo.clientWidth || 600) / larg, e.formato === "vertical" ? .62 : 1);
+  alvo.querySelectorAll(".arte").forEach(a => { a.style.zoom = z; });
+}
+function tudo() { desenhaPlanos(); desenhaRede(); sincroniza(); }
+
+/* ------------------------------------------------------------ eventos */
+const plano = id => e.planos.find(p => p.id === id);
+document.addEventListener("input", ev => {
+  const el = ev.target, d = el.dataset;
+  if (d.g) { e[d.g] = el.type === "checkbox" ? el.checked : el.value; if (d.g === "servicos") desenhaRede(); }
+  else if (d.f) { e.perfil[d.f] = el.value; gravaPerfil(); }
+  else if (d.t) e.txt[d.t] = el.value;
+  else if (d.c) plano(d.id).txt[d.c] = el.value;
+  else if (d.preco) {
+    const x = plano(d.id).precos[d.k];
+    if (d.preco === "valor") { const n = parseFloat(el.value.replace(/[^\d.,]/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", ".")); x.valor = Number.isFinite(n) ? n : null; }
+    else x[d.preco] = d.preco === "vidas" ? Math.max(0, parseInt(el.value) || 0) : el.value;
+  }
+  else if (d.extra) plano(d.extra).redeExtra = el.value;
+  else if (d.ativo) plano(d.ativo).ativo = el.checked;
+  else if (d.col) { const p = plano(d.col), cols = JSON.stringify(p.carencia.colunas); e.planos.filter(x => x.carencia && JSON.stringify(x.carencia.colunas) === cols).forEach(x => { x.colCarencia = +el.value; }); desenhaPlanos(); }
+  else if (d.rede) { if (el.checked) e.rede[d.rede] = ""; else delete e.rede[d.rede]; contaGuia(catalogo()); }
+  else if (d.regiao) { e.regioes = el.checked ? [...e.regioes, d.regiao] : e.regioes.filter(r => r !== d.regiao); contaGuia(catalogo()); }
+  else if (d.rotulo) e.rede[d.rotulo] = el.value;
+  else if (el.id === "busca") return desenhaGuia();
+  else return;
+  sincroniza();
+});
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  const d = b.dataset, move = (id, s) => { const i = e.planos.findIndex(p => p.id === id); [e.planos[i], e.planos[i + s]] = [e.planos[i + s], e.planos[i]]; };
+  if (d.passo) return abreGuia(d.passo === "2" && !e.regioes.length ? 1 : +d.passo);
+  if ("todos" in d) {
+    const busca = norm($("#busca").value);
+    catalogo().filter(c => `${c.tipo}|${c.i.regiao}` === d.todos && (!busca || norm(c.i.nome).includes(busca))).forEach(c => { if (d.marca) e.rede[c.k] ??= ""; else delete e.rede[c.k]; });
+    sincroniza();
+    return desenhaGuia();
+  }
+  if (d.volta) { ev.preventDefault(); delete plano(d.id).txt[d.volta]; }
+  else if (d.formato) e.formato = d.formato;
+  else if (d.destaque) { const v = !plano(d.destaque).destaque; e.planos.forEach(p => { p.destaque = v && p.id === d.destaque; }); }
+  else if (d.sobe) move(d.sobe, -1);
+  else if (d.desce) move(d.desce, 1);
+  else if (d.remove) { if (!await pergunta(`Remover "${nomeCompleto(plano(d.remove), e)}" do comparativo?`, "Remover")) return; e.planos = e.planos.filter(p => p.id !== d.remove); }
+  else if (d.faixa) plano(d.faixa).precos.push({ faixa: "", vidas: 1, valor: null });
+  else if (d.tira) plano(d.id).precos.splice(+d.tira, 1);
+  else if (d.sugere) { const t = plano(d.sugere).txt; t.atencao = [t.atencao, b.textContent].filter(Boolean).join(". "); }
+  else if (d.desmarca) delete e.rede[d.desmarca];
+  else return;
+  tudo();
+});
+document.addEventListener("toggle", ev => { const id = ev.target.dataset?.id; if (id) ev.target.open ? abertos.add(id) : abertos.delete(id); }, true);
+$("#manual").onclick = () => { const p = novoPlano({ precos: (e.planos[0]?.precos || [{ faixa: "", vidas: 1 }]).map(x => ({ faixa: x.faixa, vidas: x.vidas, valor: null })) }); e.planos.push(p); abertos.add(p.id); tudo(); };
+$("#arquivo").onchange = ev => { const f = [...ev.target.files]; ev.target.value = ""; if (f.length) lerArquivos(f); };
+["dragover", "dragleave", "drop"].forEach(t => document.addEventListener(t, ev => {
+  ev.preventDefault();
+  $("#solta").classList.toggle("sobre", t === "dragover");
+  if (t === "drop" && !$("#solta").classList.contains("lendo") && ev.dataTransfer.files.length) lerArquivos([...ev.dataTransfer.files]);
+}));
+addEventListener("resize", previa);
+
+/* ------------------------------------------------------------ novo e baixar */
+$("#novo").onclick = async () => {
+  if (!e.planos.length) return comeca(vazio());
+  if (nuvem.db) return troca(vazio());
+  if (await pergunta("Começar outro comparativo? O atual não está salvo e será perdido.", "Começar outro")) comeca(vazio());
+};
+$("#solta").addEventListener("click", () => { chamaLeitor().catch(() => {}); }); // já vai preparando enquanto a pessoa escolhe o arquivo
+
+let prontos = [];
+async function baixar(tipo) {
+  const bts = [$("#png"), $("#pdf")];
+  bts.forEach(b => { b.disabled = true; });
+  avisa("Gerando o arquivo…", 0);
+  try {
+    prontos = (await geraArquivos(e, tipo)).map(a => ({ ...a, url: URL.createObjectURL(a.blob) }));
+    const salvar = await window.claude?.use?.("downloads").catch(() => null);
+    $("#prontoDica").textContent = salvar?.share ? (tipo === "png" ? "A imagem está pronta." : "O PDF está pronto.") : tipo === "png" ? `${salvar ? "Toque em Salvar, ou segure" : "Segure"} o dedo na imagem para guardar ou compartilhar. No computador, use o botão direito do mouse.` : salvar ? "O PDF está pronto para salvar." : "Este aparelho não deixa salvar o PDF por aqui. Use a imagem ou abra o app no computador.";
+    $("#prontoLista").innerHTML = prontos.map((p, i) => `${tipo === "png" ? `<img src="${p.url}" alt="${esc(p.nome)}">` : ""}${salvar ? `<button type="button" class="forte" data-salva="${i}">Salvar ${tipo === "png" ? "imagem" : "PDF"}${prontos.length > 1 ? ` ${i + 1}` : ""}</button>` : ""}${salvar?.share ? `<button type="button" data-salva="${i}" data-envia="1">Compartilhar</button>` : ""}`).join("");
+    avisa("", 0);
+    $("#pronto").showModal();
+  } catch (x) { avisa(x.message, 10000); }
+  bts.forEach(b => { b.disabled = false; });
+}
+$("#prontoLista").onclick = async ev => {
+  const b = ev.target.closest("[data-salva]"), p = prontos[b?.dataset.salva];
+  if (!p) return;
+  try {
+    const salvar = await window.claude.use("downloads");
+    if (b.dataset.envia) return await salvar.share({ filename: p.nome, data: p.blob });
+    await salvar.save({ filename: p.nome, data: p.blob });
+    $("#prontoDica").textContent = !window.Aparelho ? "Arquivo salvo." : p.blob.type === "application/pdf" ? "PDF salvo em Downloads." : "Imagem salva na galeria.";
+  } catch (x) {
+    if (x?.code !== "declined") $("#prontoDica").textContent = window.Aparelho ? x.message : x?.code === "rate_limited" ? "Já há um pedido de salvar aberto. Responda a ele primeiro." : "Este aparelho não deixou salvar. Segure o dedo na imagem, ou abra o app no navegador.";
+  }
+};
+$("#prontoFecha").onclick = () => $("#pronto").close();
+$("#pronto").addEventListener("close", () => { $("#prontoLista").innerHTML = ""; prontos.forEach(p => URL.revokeObjectURL(p.url)); prontos = []; });
+$("#meusFecha").onclick = () => $("#meus").close();
+$("#png").onclick = () => baixar("png");
+$("#pdf").onclick = () => baixar("pdf");
+
+/* Em tela estreita, os dados e a arte ficam em abas */
+document.querySelectorAll("[data-aba]").forEach(b => b.onclick = () => {
+  document.body.classList.toggle("vendo-arte", b.dataset.aba === "arte");
+  document.querySelectorAll("[data-aba]").forEach(x => x.setAttribute("aria-pressed", x === b));
+  scrollTo(0, 0);
+  previa();
+});
+if (matchMedia("(pointer:coarse)").matches) {
+  $("#solta b").textContent = "Toque para escolher o PDF da cotação";
+  $("#solta span").textContent = "Pode ser mais de um, de operadoras diferentes.";
+}

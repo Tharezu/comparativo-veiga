@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comparativo Veiga</title>
+<meta name="claude:search" content="App para corretor de planos de saúde montar comparativos. A pessoa solta o PDF da cotação, escolhe regiões e hospitais e baixa a arte pronta em imagem ou PDF. Visual creme, azul-marinho e dourado. Também conhecido como gerador de cotação ou comparador de planos.">
+<link rel="stylesheet" href="arte.css">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header class="barra">
+  <strong>Comparativo <em>Veiga</em></strong>
+  <span id="situacao" role="status"></span>
+  <div class="acoes">
+    <button id="novo">Novo</button>
+    <button id="meusAbre">Meus comparativos</button>
+    <button id="instalar" hidden>Instalar no computador</button>
+    <button id="png" class="forte">Baixar imagem</button>
+    <button id="pdf" class="forte">Baixar PDF</button>
+  </div>
+</header>
+<nav class="abas" aria-label="Parte da tela">
+  <button data-aba="dados" aria-pressed="true">Dados</button><button data-aba="arte" aria-pressed="false">Ver arte</button>
+</nav>
+<main>
+  <div class="editor" id="editor">
+    <section>
+      <h2>Cotação</h2>
+      <label class="solta" id="solta">
+        <input type="file" id="arquivo" accept="application/pdf,.pdf" multiple>
+        <b>Solte aqui o PDF da cotação</b>
+        <span>ou clique para escolher. Pode ser mais de um, de operadoras diferentes.</span>
+      </label>
+      <button id="manual" class="link">Adicionar uma opção à mão</button>
+      <div id="avisos" role="status"></div>
+    </section>
+    <section>
+      <h2>Cliente</h2>
+      <div class="dupla">
+        <label>Nome<input data-g="cliente"></label>
+        <label>Região na arte<input data-t="regiao"></label>
+      </div>
+    </section>
+    <section>
+      <h2>Opções</h2>
+      <div id="planos"></div>
+    </section>
+    <section id="secaoRede" hidden>
+      <h2>Regiões e hospitais</h2>
+      <p class="dica" id="resumoRegioes"></p>
+      <div class="ferramentas"><button data-passo="1">Escolher regiões</button><button data-passo="2">Escolher hospitais</button></div>
+      <label class="marca-linha"><input type="checkbox" data-g="servicos"> Mostrar os serviços (pronto-socorro, maternidade…)</label>
+      <div id="escolhidos"></div>
+    </section>
+    <section>
+      <h2>Textos da arte</h2>
+      <div class="dupla">
+        <label>Título<input data-g="titulo1"></label>
+        <label>Título em dourado<input data-g="titulo2"></label>
+      </div>
+      <label>Subtítulo<textarea data-t="sub" rows="2"></textarea></label>
+      <label>Quadro azul<textarea data-g="fecho" rows="3"></textarea></label>
+      <label>Observação do rodapé<textarea data-t="nota" rows="2"></textarea></label>
+      <label class="marca-linha"><input type="checkbox" data-g="faixas"> Mostrar o valor de cada pessoa</label>
+    </section>
+    <section>
+      <details><summary>Seus dados</summary>
+        <div class="dupla">
+          <label>Marca<input data-f="marca"></label><label>Nome<input data-f="nome"></label>
+          <label>Cargo<input data-f="cargo"></label><label>Telefone<input data-f="telefone"></label>
+          <label>E-mail<input data-f="email"></label><label>Instagram<input data-f="instagram"></label>
+        </div>
+        <label>Endereço<input data-f="endereco"></label>
+      </details>
+    </section>
+  </div>
+  <div class="previa">
+    <div class="formatos" role="group" aria-label="Formato">
+      <button data-formato="vertical">Vertical</button><button data-formato="horizontal">Horizontal</button>
+    </div>
+    <div id="arte"></div>
+  </div>
+</main>
+<dialog id="guia" aria-labelledby="guiaTitulo">
+  <div class="janela">
+    <p class="passo" id="guiaPasso"></p>
+    <h2 id="guiaTitulo"></h2>
+    <p class="dica" id="guiaDica"></p>
+    <input id="busca" type="search" placeholder="Buscar hospital" aria-label="Buscar hospital">
+    <div id="guiaLista"></div>
+    <div class="guia-pe"><span id="guiaConta" role="status"></span><button type="button" id="guiaVolta">Voltar</button><button type="button" id="guiaSegue" class="forte"></button></div>
+  </div>
+</dialog>
+<dialog id="meus" aria-labelledby="meusTitulo">
+  <div class="janela">
+    <h2 id="meusTitulo">Meus comparativos</h2>
+    <p class="dica">Os mesmos no celular e no computador.</p>
+    <div id="meusLista" class="rola"></div>
+    <div class="guia-pe"><span></span><button type="button" id="meusFecha">Fechar</button></div>
+  </div>
+</dialog>
+<dialog id="pronto" aria-labelledby="prontoTitulo">
+  <div class="janela">
+    <h2 id="prontoTitulo">Pronto</h2>
+    <p class="dica" id="prontoDica" role="status"></p>
+    <div id="prontoLista" class="rola"></div>
+    <div class="guia-pe"><span></span><button type="button" id="prontoFecha">Fechar</button></div>
+  </div>
+</dialog>
+<dialog id="pergunta" class="pequena" aria-labelledby="perguntaTexto">
+  <div class="janela">
+    <p id="perguntaTexto"></p>
+    <div class="guia-pe"><span></span><button type="button" id="perguntaNao">Cancelar</button><button type="button" id="perguntaSim" class="forte"></button></div>
+  </div>
+</dialog>
+<div id="medida" aria-hidden="true"></div>
+<div id="aviso" role="alert"></div>
+<script src="perfil.js"></script>
+<script src="aparelho.js"></script>
+<script src="arte.js"></script>
+<script src="desenho.js"></script>
+<script src="app.js"></script>
+<script src="nuvem.js"></script>
+</body>
+</html>
