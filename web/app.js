@@ -115,13 +115,11 @@ async function lerArquivos(lista) {
       const marca = p => norm([p.operadora, p.nome, p.tabela, p.mes, ...p.precos.map(x => x.faixa + x.vidas)].join(" "));
       const novas = new Set(d.planos.map(marca));
       e.planos = e.planos.filter(p => p.origem !== arq.name && !(p.origem && novas.has(marca(p))));
-      d.planos.forEach(p => e.planos.push(novoPlano({ ...p, origem: arq.name })));
+      d.planos.forEach(p => e.planos.push(novoPlano({ ...p, rede: { ...p.rede, laboratorios: juntaLaboratorios(p.rede.laboratorios) }, origem: arq.name })));
       if (!e.cliente && d.cliente) e.cliente = d.cliente;
       // sequência de números no nome do arquivo costuma ser CPF ou CNPJ: não vai para a arte
       if (!e.cliente && !/proposta|cotacao|simula|calculo|orcamento/.test(norm(arq.name))) e.cliente = arq.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").replace(/\s*\(\d+\)$/, "").replace(/\d{5,}/g, "").replace(/\s+/g, " ").trim();
       if (d.planos.some(p => !p.tipo)) e.avisos.push({ arq: arq.name, t: `${arq.name}: não achei o tipo do plano (empresarial ou pessoa física). Escolha em cada opção.` });
-      const semRede = d.planos.filter(p => !p.rede.hospitais.length).map(p => `${p.operadora} ${p.produto}`);
-      if (semRede.length) e.avisos.push({ arq: arq.name, t: `${semRede.join(", ")}: esta cotação não traz a lista de hospitais. Se precisar, escreva os hospitais na opção.` });
       leu ||= d.planos.length > 0;
     } catch (x) { e.avisos.push({ arq: arq.name, t: `${arq.name}: ${x.message}` }); }
   }
@@ -159,29 +157,37 @@ function desenhaPlanos() {
     </div></details>`).join("") || `<p class="dica">As opções aparecem aqui depois que você colocar a cotação.</p>`;
 }
 
+const naBusca = (i, busca) => !busca || norm(`${i.nome} ${i.bairro || ""} ${i.tb || ""}`).includes(busca);
 function catalogo() {
-  const m = new Map();
+  const m = new Map(), nomes = new Map(e.planos.map(p => [p, nomeCompleto(p, e)]));
   for (const p of e.planos) for (const tipo in TIPOS) for (const i of p.rede[tipo]) {
     const k = chave(tipo, i);
-    if (!m.has(k)) m.set(k, { k, tipo, i, planos: [] });
-    const nomes = m.get(k).planos, nome = nomeCompleto(p, e);
-    if (!nomes.includes(nome)) nomes.push(nome);
+    if (!m.has(k)) m.set(k, { k, tipo, i, planos: [], faz: new Map() });
+    const c = m.get(k);
+    if (i.bairro && i.bairro !== c.i.bairro) c.i = { ...c.i, bairro: [...new Set([c.i.bairro, i.bairro].filter(Boolean).join(", ").split(", "))].join(", ") };
+    if (!c.planos.includes(nomes.get(p))) c.planos.push(nomes.get(p));
+    c.faz.set(nomes.get(p), servicos(i.servicos));
   }
   return [...m.values()];
 }
+const varia = c => new Set(c.faz.values()).size > 1; // o mesmo hospital pode ser só pronto-socorro em um plano e internação em outro
+/* Ordem na escolha: Rio primeiro, cidades em ordem, laboratórios conhecidos antes dos outros */
+const CONHECIDOS = new Set(TEM_REDES ? REDES.conhecidos.map(x => norm(x[1])) : []);
+const naOrdem = (a, b) => (cidade(b.i.regiao) === "Rio de Janeiro") - (cidade(a.i.regiao) === "Rio de Janeiro") || a.i.regiao.localeCompare(b.i.regiao, "pt")
+  || CONHECIDOS.has(norm(b.i.nome)) - CONHECIDOS.has(norm(a.i.nome)) || a.i.nome.localeCompare(b.i.nome, "pt");
 function desenhaRede() {
   const cat = catalogo(), marcados = cat.filter(c => c.k in e.rede);
   $("#secaoRede").hidden = !cat.length;
   $("#resumoRegioes").textContent = e.regioes.length ? `Regiões: ${[...new Set(e.regioes.map(local))].join(", ")}.` : "Nenhuma região escolhida.";
   $("#escolhidos").innerHTML = marcados.length ? `<p class="dica">Na arte (${marcados.length}). Você pode ajustar o texto:</p>` + marcados.map(c =>
-    `<div class="escolhido"><input data-rotulo="${esc(c.k)}" aria-label="Texto na arte" value="${esc(e.rede[c.k] || rotulo(c.i, e.servicos))}"><button data-desmarca="${esc(c.k)}" aria-label="Desmarcar">×</button></div>`).join("") : "";
+    `<div class="escolhido"><input data-rotulo="${esc(c.k)}" aria-label="Texto na arte" value="${esc(e.rede[c.k] || rotulo(c.i, e.servicos && !varia(c)))}"><button data-desmarca="${esc(c.k)}" aria-label="Desmarcar">×</button></div>`).join("") : "";
 }
 
 /* ------------------------------------------------------------ perguntas: regiões e hospitais */
 let passo = 1;
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 function abreGuia(n) {
-  if (!catalogo().length) return avisa("Esta cotação não trouxe a rede credenciada.");
+  if (!catalogo().length) return avisa("Ainda não há rede credenciada nas opções.");
   passo = n;
   $("#busca").value = "";
   desenhaGuia();
@@ -219,23 +225,28 @@ function listaRegioes(cat) {
   return comZonas.map(c => `<h3>${esc(c)}</h3><div class="regioes">${doLugar(c).map(r => ficha(r, r.slice(c.length + 3))).join("")}</div>`).join("")
     + (soltas.length ? `<h3>${comZonas.length ? "Outras cidades" : "Cidades"}</h3><div class="regioes">${soltas.map(c => ficha(doLugar(c)[0], /outras regi|interior/i.test(doLugar(c)[0]) ? c : doLugar(c)[0])).join("")}</div>` : "");
 }
+const guiaAbertos = new Set(); // clínicas e laboratórios começam recolhidos: são muitos
+$("#guiaLista").addEventListener("toggle", ev => { const t = ev.target.dataset?.tipo; if (t && !$("#busca").value) guiaAbertos[ev.target.open ? "add" : "delete"](t); }, true);
+const marcadosDe = cs => { const n = cs.filter(c => c.k in e.rede).length; return n ? `, ${plural(n, "marcado", "marcados")}` : ""; };
+const detalhe = c => [c.i.tb && `também chamado ${c.i.tb}`, c.i.bairro, !varia(c) && servicos(c.i.servicos)].filter(Boolean).join(" · ");
 function listaHospitais(cat) {
   $("#guiaTitulo").textContent = "Quais hospitais aparecem na cotação?";
   $("#guiaDica").textContent = "Cada opção vai mostrar só os que ela cobre.";
   const busca = norm($("#busca").value), nomes = new Set(e.planos.map(p => nomeCompleto(p, e)));
-  const lista = cat.filter(c => naRegiao(e, c.i.regiao) && (!busca || norm(c.i.nome).includes(busca)));
+  const lista = cat.filter(c => naRegiao(e, c.i.regiao) && naBusca(c.i, busca)).sort(naOrdem);
   let h = "";
   for (const tipo in TIPOS) {
     const doTipo = lista.filter(c => c.tipo === tipo);
     if (!doTipo.length) { if (tipo === "hospitais" && !busca) h += `<p class="dica">Não há hospitais nestas regiões. Volte e escolha outra.</p>`; continue; }
-    if (tipo !== "hospitais") h += `<h4>${TIPOS[tipo]}</h4>`;
+    if (tipo !== "hospitais") h += `<details class="outros" data-tipo="${tipo}" ${busca || guiaAbertos.has(tipo) ? "open" : ""}><summary>${TIPOS[tipo]} <small>${plural(doTipo.length, "item", "itens")}${marcadosDe(doTipo)}</small></summary>`;
     for (const r of [...new Set(doTipo.map(c => c.i.regiao))]) {
       const daqui = doTipo.filter(c => c.i.regiao === r), todos = daqui.every(c => c.k in e.rede);
       h += `<h3>${esc(r)}<button type="button" data-todos="${tipo}|${esc(r)}" data-marca="${todos ? "" : "1"}">${todos ? "Desmarcar todos" : "Marcar todos"}</button></h3>` + daqui.map(c => {
         const todas = c.planos.length === nomes.size;
-        return `<label class="item"><input type="checkbox" data-rede="${esc(c.k)}" ${c.k in e.rede ? "checked" : ""}><span>${esc(c.i.nome)}${servicos(c.i.servicos) ? `<small>${esc(servicos(c.i.servicos))}</small>` : ""}${nomes.size > 1 ? `<small class="cobre ${todas ? "" : "parcial"}">${todas ? "Em todas as opções" : "Só em " + esc(c.planos.join(", "))}</small>` : ""}</span></label>`;
+        return `<label class="item"><input type="checkbox" data-rede="${esc(c.k)}" ${c.k in e.rede ? "checked" : ""}><span>${esc(c.i.nome)}${detalhe(c) ? `<small class="detalhe">${esc(detalhe(c))}</small>` : ""}${nomes.size > 1 ? `<small class="cobre ${todas ? "" : "parcial"}">${todas ? "Em todas as opções" : "Só em " + esc(c.planos.join(", "))}</small>` : ""}${varia(c) ? [...c.faz].map(([n, s]) => `<small>${esc(n)}: ${esc(s || "não informado")}</small>`).join("") : ""}</span></label>`;
       }).join("");
     }
+    if (tipo !== "hospitais") h += "</details>";
   }
   return h || `<p class="dica">Nenhum resultado para essa busca.</p>`;
 }
@@ -249,6 +260,7 @@ $("#guia").addEventListener("close", () => { limpaForaDaRegiao(); tudo(); });
 
 /* Atualiza campos e prévia sem tirar o cursor de onde a pessoa está digitando */
 function sincroniza() {
+  if (ligaRedes(e)) desenhaRede(); // mudou o produto ou a acomodação
   const foco = document.activeElement, por = id => e.planos.find(p => p.id === id);
   const poe = (el, v) => { if (el !== foco && el.value !== v) el.value = v; };
   document.querySelectorAll("[data-g]").forEach(el => el.type === "checkbox" ? el.checked = e[el.dataset.g] : poe(el, e[el.dataset.g]));
@@ -260,12 +272,12 @@ function sincroniza() {
   document.querySelectorAll("[data-resumo]").forEach(el => { const p = por(el.dataset.resumo), t = total(p); el.textContent = [t != null ? reais(t) + "/mês" : "sem preço", p.tabela].filter(Boolean).join(" · "); });
   document.querySelectorAll("[data-chips]").forEach(el => { el.innerHTML = sugestoes(por(el.dataset.chips)).map(s => `<button data-sugere="${el.dataset.chips}">${esc(s)}</button>`).join(""); });
   document.querySelectorAll("[data-formato]").forEach(b => b.setAttribute("aria-pressed", b.dataset.formato === e.formato));
-  $("#avisos").innerHTML = [...e.avisos, ...comparaVidas().map(t => ({ t }))].map(a => `<p class="${a.ok ? "ok" : ""}">${esc(a.t)}</p>`).join("");
+  $("#avisos").innerHTML = [...e.avisos.filter(a => !/não traz a lista de hospitais/.test(a.t)), ...avisosDaRede(e), ...comparaVidas().map(t => ({ t }))].map(a => `<p class="${a.ok ? "ok" : ""}">${esc(a.t)}</p>`).join("");
   const nada = !ativos(e).length;
   $("#png").disabled = $("#pdf").disabled = nada;
   desenhaPadroes();
   previa();
-  guarda("rascunho", e);
+  guarda("rascunho", semRedeLigada(e));
   agenda();
 }
 let divisao = Number(le("divisao")) || 0;
@@ -285,7 +297,7 @@ function ajustaZoom() {
   const z = Math.min(1, (alvo.clientWidth || 600) / larg, e.formato === "vertical" && !divisao ? .62 : 1); // quem ajustou a barra escolhe o tamanho da arte
   alvo.querySelectorAll(".arte").forEach(a => { a.style.zoom = z; });
 }
-function tudo() { desenhaPlanos(); desenhaRede(); sincroniza(); }
+function tudo() { ligaRedes(e); desenhaPlanos(); desenhaRede(); sincroniza(); }
 
 /* ------------------------------------------------------------ padrões */
 function desenhaPadroes() {
@@ -340,7 +352,7 @@ document.addEventListener("click", async ev => {
   if (d.passo) return abreGuia(d.passo === "2" && !e.regioes.length ? 1 : +d.passo);
   if ("todos" in d) {
     const busca = norm($("#busca").value);
-    catalogo().filter(c => `${c.tipo}|${c.i.regiao}` === d.todos && (!busca || norm(c.i.nome).includes(busca))).forEach(c => { if (d.marca) e.rede[c.k] ??= ""; else delete e.rede[c.k]; });
+    catalogo().filter(c => `${c.tipo}|${c.i.regiao}` === d.todos && naBusca(c.i, busca)).forEach(c => { if (d.marca) e.rede[c.k] ??= ""; else delete e.rede[c.k]; });
     sincroniza();
     return desenhaGuia();
   }

@@ -383,6 +383,14 @@ def item_rede(cru):
     return {"nome": titulo(nome), "servicos": codigos}
 
 
+def acerta_regiao(nome, regiao):
+    """O Simulador divide em zonas cidades que não têm, e põe Santa Cruz na Zona Norte"""
+    cidade = regiao.split(" - ")[0]
+    if norm(cidade) in ("nilopolis", "petropolis", "duque de caxias", "nova iguacu"):
+        return f"{cidade} - Outras Regiões"
+    return "Rio de Janeiro - Zona Oeste" if norm(nome) == "hospital de clinicas santa cruz" else regiao
+
+
 def nome_plano(cab):
     m = re.match(r"^(.*?)\s*\(([A-Z]{1,2})\)\s*$", cab)
     if m:
@@ -521,7 +529,8 @@ def interpreta(itens):
                     if k == "regiao":
                         regiao = v
                     else:
-                        g["itens"].append({**item_rede(v), "regiao": regiao})
+                        item = item_rede(v)
+                        g["itens"].append({**item, "regiao": acerta_regiao(item["nome"], regiao)})
                 if len(g["itens"]) != g["declarado"]:
                     r["avisos"].append(f"{titulo(rede['plano'])}: a cotação informa {g['declarado']} "
                                        f"{g['tipo']} e li {len(g['itens'])}. Confira a rede.")

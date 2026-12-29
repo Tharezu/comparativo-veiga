@@ -22,7 +22,7 @@ function adendo(p) {
   return l.length && total(p) != null ? "inclui " + l.join(" + ") : "";
 }
 /* A opção mostra algum hospital, clínica ou laboratório na arte? */
-const temRede = p => p.rede.hospitais.length > 0 || !!(p.redeExtra || "").trim();
+const temRede = (p, e) => !!(p.redeExtra || "").trim() || (p.redeFonte ? Object.keys(TIPOS).some(t => p.rede[t].some(i => chave(t, i) in e.rede)) : p.rede.hospitais.length > 0);
 
 function legenda(p, e) {
   const lista = ativos(e);
@@ -30,7 +30,8 @@ function legenda(p, e) {
   const totais = lista.map(total);
   if (totais.every(t => t != null) && total(p) === Math.min(...totais) && totais.filter(t => t === total(p)).length === 1) return "Menor mensalidade";
   const redes = lista.map(x => x.rede.hospitais.length);
-  if (redes.every(Boolean) && p.rede.hospitais.length === Math.max(...redes) && redes.filter(n => n === p.rede.hospitais.length).length === 1) return "Rede mais ampla";
+  // só compara listas do mesmo tipo: a de uma operadora pode ser resumo e a de outra, completa
+  if (new Set(lista.map(x => x.redeFonte ? x.redeFonte.id.split("|")[0] : "")).size === 1 && redes.every(Boolean) && p.rede.hospitais.length === Math.max(...redes) && redes.filter(n => n === p.rede.hospitais.length).length === 1) return "Rede mais ampla";
   return "";
 }
 
@@ -55,17 +56,20 @@ function sugestoes(p) {
   return s;
 }
 
+const ESPECIALIDADES = { ECARD: "cardiologia", EORT: "ortopedia", EONC: "oncologia", EOFT: "oftalmologia", EPSIQ: "psiquiatria", EURO: "urologia" };
 /* "PS/PSI/PSO/H" em linguagem de cliente */
 function servicos(cods) {
   const tem = c => cods.includes(c), s = [];
   if (tem("PS")) s.push("pronto-socorro");
   else {
-    const esp = [["PSI", "infantil"], ["PSO", "ortopédico"], ["PSOBST", "obstétrico"], ["PSCARD", "cardiológico"]].filter(([c]) => tem(c)).map(x => x[1]);
+    const esp = [["PSI", "infantil"], ["PSO", "ortopédico"], ["PSOBST", "obstétrico"], ["PSCARD", "cardiológico"], ["PSGIN", "ginecológico"], ["PSOFT", "oftalmológico"]].filter(([c]) => tem(c)).map(x => x[1]);
     if (esp.length) s.push("pronto-socorro " + esp.join(", ").replace(/, ([^,]*)$/, " e $1"));
     if (tem("PA")) s.push("pronto atendimento");
   }
   if (tem("H")) s.push("internação eletiva"); else if (tem("HP")) s.push("internação pediátrica");
   if (tem("M")) s.push("maternidade");
+  if (!tem("H") && !tem("HP")) s.push(...Object.entries(ESPECIALIDADES).filter(([c]) => tem(c)).map(x => x[1]));
+  if (!s.length && tem("HD")) s.push("hospital-dia");
   return s.join(", ");
 }
 function local(regiao) {
@@ -73,7 +77,11 @@ function local(regiao) {
   if (/^(outras|v[áa]rias|interior)/i.test(zona)) return cidade;
   return cidade === "Rio de Janeiro" ? zona : zona ? `${cidade}, ${zona}` : cidade;
 }
-const chave = (tipo, i) => `${tipo[0]}|${norm(i.nome)}|${norm(i.regiao)}`;
+const chaves = new WeakMap(); // cada item da rede tem uma chave só: guarda para não recalcular a cada tecla
+function chave(tipo, i) {
+  if (!chaves.has(i)) chaves.set(i, `${tipo[0]}|${norm(i.nome)}|${norm(i.regiao)}`);
+  return chaves.get(i);
+}
 function rotulo(i, comServicos) {
   const s = comServicos ? servicos(i.servicos) : "", l = local(i.regiao);
   return i.nome.replace(/ - v[áa]rias regi[õo]es$/i, "") + (l && !norm(i.nome).includes(norm(l)) ? ` — ${l}` : "") + (s ? ` (${s})` : "");
@@ -98,7 +106,7 @@ function linhasDe(p, e) {
     if (tipo === "hospitais") itens.push(...(p.redeExtra || "").split("\n").map(x => x.trim()).filter(Boolean));
     r[tipo] = itens.length ? `<ul>${itens.map(item).join("")}</ul>` : "";
   }
-  if (!r.hospitais && !r.clinicas && !r.laboratorios && p.rede.hospitais.length)
+  if (!r.hospitais && !r.clinicas && !r.laboratorios && !p.redeFonte && p.rede.hospitais.length)
     r.hospitais = Object.entries(TIPOS).filter(([t]) => p.rede[t].length)
       .map(([t, n]) => `${p.rede[t].length} ${p.rede[t].length === 1 ? { hospitais: "hospital", clinicas: "clínica", laboratorios: "laboratório" }[t] : n.toLowerCase()}`).join(", ");
   for (const c of ["coparticipacao", "atencao"]) r[c] = esc(campo(p, c, e));
@@ -143,7 +151,7 @@ const AUTO_GERAL = {
     const nomes = [...new Set(e.regioes.map(local))];
     return nomes.length > 4 ? `${nomes.slice(0, 3).join(", ")} e mais ${nomes.length - 3}` : nomes.join(", ").replace(/, ([^,]*)$/, " e $1");
   },
-  sub: e => !ativos(e).length ? "Preço, acomodação e rede de cada opção." : `${NUMEROS[ativos(e).length] || ativos(e).length + " opções"}${ativos(e).length > 1 ? " lado a lado" : ""}: ${ativos(e).some(temRede) ? "preço, acomodação e rede" : "preço e acomodação"}.`,
+  sub: e => !ativos(e).length ? "Preço, acomodação e rede de cada opção." : `${NUMEROS[ativos(e).length] || ativos(e).length + " opções"}${ativos(e).length > 1 ? " lado a lado" : ""}: ${ativos(e).some(p => temRede(p, e)) ? "preço, acomodação e rede" : "preço e acomodação"}.`,
   nota: e => {
     const meses = [...new Set(ativos(e).map(p => p.mes).filter(Boolean))];
     return `${meses.length ? `Tabela de ${meses.join(", ").toLowerCase().replace(/(\D) (\d{4})/g, "$1 de $2")}. ` : ""}Preços e rede podem mudar sem aviso da operadora.`;
@@ -152,14 +160,14 @@ const AUTO_GERAL = {
 const geral = (e, nome) => e.txt[nome] ?? AUTO_GERAL[nome](e);
 
 function arteHtml(e) {
-  const lista = ativos(e), porPagina = e.formato === "horizontal" || !lista.some(temRede) ? 4 : 3, paginas = [];
+  const lista = ativos(e), porPagina = e.formato === "horizontal" || !lista.some(p => temRede(p, e)) ? 4 : 3, paginas = [];
   const grupos = Math.max(1, Math.ceil(lista.length / porPagina)), tam = Math.ceil(lista.length / grupos) || 1;
   for (let g = 0; g < grupos; g++) paginas.push(lista.slice(g * tam, (g + 1) * tam));
   const n = lista.length ? Math.max(...lista.map(vidas)) : 0;
   const pilulas = [[e.cliente, ""], [[n ? `${n} ${n === 1 ? "vida" : "vidas"}` : "", tiposDe(e).length === 1 ? tiposDe(e)[0] : ""].filter(Boolean).join(" • "), "clara"], [geral(e, "regiao"), "clara"]]
     .filter(x => x[0]).map(([t, c]) => `<span class="pilula ${c}">${esc(t)}</span>`).join("");
   const f = e.perfil;
-  return paginas.map((ops, i) => `<div class="arte ${e.formato}${ops.length > (ops.some(temRede) ? 1 : 2) ? " cheia" : ""}">
+  return paginas.map((ops, i) => `<div class="arte ${e.formato}${ops.length > (ops.some(p => temRede(p, e)) ? 1 : 2) ? " cheia" : ""}">
     <header><div class="marca">${esc(f.marca)}</div><h1>${esc(e.titulo1)} <em>${esc(e.titulo2)}</em></h1>
       ${geral(e, "sub") ? `<p class="sub">${esc(geral(e, "sub"))}</p>` : ""}<div class="pilulas">${pilulas}</div></header>
     ${opcoesHtml(ops, e)}

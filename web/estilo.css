@@ -67,7 +67,8 @@ dialog h2{font-size:26px;line-height:1.25;margin:2px 0 6px}
 #guiaLista{flex:1;min-height:120px;overflow-y:auto;border-top:1px solid var(--linha);border-bottom:1px solid var(--linha)}
 #guiaLista h3{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0;padding:12px 2px 6px;font-size:15px;color:var(--navy)}
 #guiaLista h3 button{border:0;background:none;padding:2px 4px;font-size:13px;font-weight:400;text-decoration:underline}
-#guiaLista h4{margin:18px 0 0;font:700 18px "Arte Serif",serif;color:var(--ouro)}
+.outros{border-top:1px solid var(--linha);margin-top:12px}.outros summary{padding:14px 2px;font:700 18px "Arte Serif",serif;color:var(--ouro);cursor:pointer}
+.outros summary small{font:400 13px/1 system-ui,sans-serif;color:var(--cinza)}
 .regioes{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:8px}
 .regioes label{display:flex;align-items:center;gap:8px;margin:0;padding:8px 13px;border:1px solid var(--linha);border-radius:20px;font-size:15px;color:#262b33;cursor:pointer}
 .regioes label:hover,.item:hover{border-color:var(--ouro)}
@@ -77,6 +78,7 @@ dialog h2{font-size:26px;line-height:1.25;margin:2px 0 6px}
 .item:has(:checked){background:#e8eff7;border-color:var(--navy)}
 .item input{margin-top:3px}
 .item small{display:block;color:var(--cinza)}
+.item .detalhe{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .item .cobre{color:#1f5130}.item .cobre.parcial{color:#7a5a10}
 .guia-pe{display:flex;align-items:center;gap:10px;padding-top:14px}
 .guia-pe span{flex:1;color:var(--cinza)}

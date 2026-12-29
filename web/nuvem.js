@@ -2,7 +2,7 @@
 "use strict";
 const APARELHO = Math.random().toString(36).slice(2);
 const nuvem = { db: null, ligada: null, id: "", salvo: "", sujo: false, gravando: false, lista: [], pronta: false, relogio: 0, solta: null };
-const soEstado = () => { const { perfil, ...resto } = e; return JSON.stringify(resto); };
+const soEstado = () => { const { perfil, ...resto } = semRedeLigada(e); return JSON.stringify(resto); };
 function situacao(t, ruim) { $("#situacao").textContent = t; $("#situacao").classList.toggle("ruim", !!ruim); }
 
 /* Cotações grandes vão compactadas, porque cada registro tem limite de tamanho */
