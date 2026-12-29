@@ -16,12 +16,10 @@ function total(p) {
 }
 const centavos = v => Math.round((v + 1e-7) * 100) / 100;
 const somaVidas = p => p.precos.reduce((s, x) => s + x.valor * x.vidas, 0);
-/* O que o total tem além da soma das pessoas. As seguradoras cobram IOF por cima da tabela. */
-function cobrancas(p) {
-  const t = total(p), iof = p.iof && p.conferido && t != null ? centavos(t - somaVidas(p) - (p.taxa || 0)) : 0;
-  const inclui = [p.dental && "plano dental", iof > 0 && `IOF de ${reais(iof)}`, p.taxa && `taxa de inscrição de ${reais(p.taxa)}`].filter(Boolean);
-  const lista = inclui.length > 1 ? inclui.slice(0, -1).join(", ") + " e " + inclui.at(-1) : inclui[0];
-  return [lista && "com " + lista, p.notaPreco].filter(Boolean).join(". ");
+/* O total é sempre o da cotação. O que ele tem além da soma das pessoas vai num adendo bem pequeno, sem valores. */
+function adendo(p) {
+  const l = [p.iof && "IOF", p.taxa && "inscrição", p.dental && "plano dental"].filter(Boolean);
+  return l.length && total(p) != null ? "inclui " + l.join(" + ") : "";
 }
 /* A opção mostra algum hospital, clínica ou laboratório na arte? */
 const temRede = p => p.rede.hospitais.length > 0 || !!(p.redeExtra || "").trim();
@@ -44,7 +42,8 @@ const AUTO = {
   acomodacao: p => ({ Enfermaria: "Enfermaria (quarto compartilhado)", Apartamento: "Apartamento (quarto individual)" }[p.acomodacao] || p.acomodacao || ""),
   coparticipacao: p => (p.coparticipacao || "").replace(/\s*\([^)]*\)$/, ""), // sem o percentual e o limite: ele passa isso à parte
   atencao: () => "",
-  notaPreco: p => cobrancas(p),
+  notaPreco: p => p.notaPreco || "",
+  adendo,
 };
 /* O que o corretor escreveu vale mais do que o texto automático */
 const campo = (p, nome, e) => p.txt[nome] ?? AUTO[nome](p, e);
@@ -126,11 +125,11 @@ function opcoesHtml(ops, e) {
   // lado a lado, os preços ficam na mesma altura mesmo se só uma opção tem frase
   const linhaTopo = (p, c) => { const t = campo(p, c, e); return t || (lado && ops.some(x => campo(x, c, e))) ? `<div class="${c}">${esc(t) || "&nbsp;"}</div>` : ""; };
   const cartoes = ops.map((p, k) => {
-    const t = total(p), n = vidas(p), nota = campo(p, "notaPreco", e), oper = campo(p, "operadora", e);
+    const t = total(p), n = vidas(p), nota = campo(p, "notaPreco", e), mais = campo(p, "adendo", e), oper = campo(p, "operadora", e);
     return `<section class="opcao${p.destaque ? " destaque" : ""}">
     ${p.destaque ? `<div class="selo">Minha leitura</div>` : ""}
     <div class="topo"><div>${oper ? `<div class="operadora">${esc(oper)}</div>` : ""}<h2>${esc(campo(p, "titulo", e))}</h2>${linhaTopo(p, "acomodacao")}${linhaTopo(p, "legenda")}</div>
-      <div class="preco">${t != null ? `${reais(t)}/mês` : "A confirmar"}${n ? `<small>${n === 1 ? "1 vida" : `total das ${n} vidas`}</small>` : ""}${nota ? `<small>${esc(nota)}</small>` : ""}</div></div>
+      <div class="preco">${t != null ? `${reais(t)}/mês` : "A confirmar"}${n ? `<small>${n === 1 ? "1 vida" : `total das ${n} vidas`}</small>` : ""}${mais ? `<small class="adendo">${esc(mais)}</small>` : ""}${nota ? `<small>${esc(nota)}</small>` : ""}</div></div>
     <div class="faixa">${pessoasHtml(p, e, porLinha)}</div>
     <dl>${usadas.filter(([id]) => lado || dados[k][id]).map(([id, nome]) => `<div class="linha${id in TIPOS ? " rede" : ""}"><dt>${nome}</dt><dd class="${id}">${dados[k][id] || "—"}</dd></div>`).join("")}</dl>
   </section>`;

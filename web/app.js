@@ -151,6 +151,7 @@ function desenhaPlanos() {
         <button data-tira="${k}" data-id="${p.id}" aria-label="Remover faixa">×</button></div>`).join("")}
       <button class="link" data-faixa="${p.id}">Adicionar faixa etária</button>
       ${entrada(p, "notaPreco", "Observação do preço (ex.: a partir da 7ª mensalidade, R$ 486,01)")}
+      ${entrada(p, "adendo", "Adendo do total, em letra bem pequena")}
       <div class="dupla">${entrada(p, "acomodacao", "Acomodação")}${entrada(p, "coparticipacao", "Coparticipação")}</div>
       ${entrada(p, "atencao", "Ponto de atenção", 1)}
       <div class="chips" data-chips="${p.id}"></div>
