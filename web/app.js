@@ -250,10 +250,21 @@ function sincroniza() {
   guarda("rascunho", e);
   agenda();
 }
+let divisao = Number(le("divisao")) || 0;
+function poeDivisao() {
+  // o limite fica no CSS, para a arte não sumir quando a janela diminui
+  if (divisao) $("main").style.setProperty("--dados", `clamp(320px, ${divisao}px, calc(100vw - 372px))`);
+  else $("main").style.removeProperty("--dados");
+}
+poeDivisao();
 function previa() {
-  const alvo = $("#arte"), larg = e.formato === "horizontal" ? 1920 : 1080;
+  const alvo = $("#arte");
   alvo.innerHTML = arteHtml(e).join("");
-  const z = Math.min(1, (alvo.clientWidth || 600) / larg, e.formato === "vertical" ? .62 : 1);
+  ajustaZoom();
+}
+function ajustaZoom() {
+  const alvo = $("#arte"), larg = e.formato === "horizontal" ? 1920 : 1080;
+  const z = Math.min(1, (alvo.clientWidth || 600) / larg, e.formato === "vertical" && !divisao ? .62 : 1); // quem ajustou a barra escolhe o tamanho da arte
   alvo.querySelectorAll(".arte").forEach(a => { a.style.zoom = z; });
 }
 function tudo() { desenhaPlanos(); desenhaRede(); sincroniza(); }
@@ -337,6 +348,33 @@ $("#arquivo").onchange = ev => { const f = [...ev.target.files]; ev.target.value
   if (t === "drop" && !$("#solta").classList.contains("lendo") && ev.dataTransfer.files.length) lerArquivos([...ev.dataTransfer.files]);
 }));
 addEventListener("resize", previa);
+
+/* Barra entre os dados e a arte: a largura escolhida fica guardada neste aparelho */
+function divide(px) {
+  divisao = px && Math.round(Math.max(320, Math.min(px, innerWidth - 372)));
+  poeDivisao();
+  ajustaZoom();
+}
+$("#divisor").addEventListener("pointerdown", ev => {
+  if (ev.button) return;
+  const b = ev.currentTarget, folga = ev.clientX - b.getBoundingClientRect().left;
+  let mexeu = false;
+  b.setPointerCapture(ev.pointerId);
+  const puxa = m => { if (!mexeu && Math.abs(m.clientX - ev.clientX) < 3) return; mexeu = true; divide(m.clientX - folga); };
+  const solta = () => { b.removeEventListener("pointermove", puxa); b.classList.remove("puxando"); document.body.classList.remove("ajustando"); if (mexeu) guarda("divisao", divisao); };
+  b.classList.add("puxando");
+  document.body.classList.add("ajustando");
+  b.addEventListener("pointermove", puxa);
+  b.addEventListener("lostpointercapture", solta, { once: true });
+});
+$("#divisor").addEventListener("dblclick", () => { divide(0); guarda("divisao", 0); });
+$("#divisor").addEventListener("keydown", ev => {
+  const passo = { ArrowLeft: -24, ArrowRight: 24 }[ev.key];
+  if (!passo) return;
+  ev.preventDefault();
+  divide($("#editor").getBoundingClientRect().width + passo);
+  guarda("divisao", divisao);
+});
 
 /* ------------------------------------------------------------ novo e baixar */
 $("#novo").onclick = async () => {
