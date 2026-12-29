@@ -35,6 +35,7 @@ function pergunta(texto, sim) {
 /* O leitor de PDF roda à parte. Na primeira vez em cada aparelho ele precisa ser baixado (uns 30 MB). */
 let leitor, esperas = new Map(), nLeitura = 0, leitorPronto = false;
 function chamaLeitor(pdf) {
+  if (window.Aparelho?.le) { leitorPronto = true; return pdf ? window.Aparelho.le(pdf) : Promise.resolve(); } // o programa do computador tem leitor próprio
   leitor ||= (async () => {
     const r = await fetch("leitor.txt");
     if (!r.ok) throw new Error("Não consegui carregar o leitor de PDF.");
@@ -316,12 +317,23 @@ async function baixar(tipo) {
   try {
     prontos = (await geraArquivos(e, tipo)).map(a => ({ ...a, url: URL.createObjectURL(a.blob) }));
     const salvar = await window.claude?.use?.("downloads").catch(() => null);
-    $("#prontoDica").textContent = salvar?.share ? (tipo === "png" ? "A imagem está pronta." : "O PDF está pronto.") : tipo === "png" ? `${salvar ? "Toque em Salvar, ou segure" : "Segure"} o dedo na imagem para guardar ou compartilhar. No computador, use o botão direito do mouse.` : salvar ? "O PDF está pronto para salvar." : "Este aparelho não deixa salvar o PDF por aqui. Use a imagem ou abra o app no computador.";
+    $("#prontoDica").textContent = salvar?.share || window.Aparelho ? (tipo === "png" ? "A imagem está pronta." : "O PDF está pronto.") : tipo === "png" ? `${salvar ? "Toque em Salvar, ou segure" : "Segure"} o dedo na imagem para guardar ou compartilhar. No computador, use o botão direito do mouse.` : salvar ? "O PDF está pronto para salvar." : "Este aparelho não deixa salvar o PDF por aqui. Use a imagem ou abra o app no computador.";
     $("#prontoLista").innerHTML = prontos.map((p, i) => `${tipo === "png" ? `<img src="${p.url}" alt="${esc(p.nome)}">` : ""}${salvar ? `<button type="button" class="forte" data-salva="${i}">Salvar ${tipo === "png" ? "imagem" : "PDF"}${prontos.length > 1 ? ` ${i + 1}` : ""}</button>` : ""}${salvar?.share ? `<button type="button" data-salva="${i}" data-envia="1">Compartilhar</button>` : ""}`).join("");
+    if (window.Aparelho?.pc) await salvaNoPc(salvar, tipo);
     avisa("", 0);
     $("#pronto").showModal();
   } catch (x) { avisa(x.message, 10000); }
   bts.forEach(b => { b.disabled = false; });
+}
+/* No computador o arquivo já vai direto para Downloads */
+async function salvaNoPc(salvar, tipo) {
+  for (const p of prontos) await salvar.save({ filename: p.nome, data: p.blob });
+  const nome = window.Aparelho.ultimo;
+  $("#prontoDica").textContent = `${tipo === "pdf" ? "PDF salvo" : prontos.length > 1 ? "Imagens salvas" : "Imagem salva"} em Downloads: ${prontos.length > 1 ? `${prontos.length} arquivos` : nome}`;
+  $("#prontoLista").querySelectorAll("button").forEach(b => b.remove());
+  const b = Object.assign(document.createElement("button"), { type: "button", className: "forte", textContent: "Abrir a pasta" });
+  b.onclick = () => window.Aparelho.mostra(nome);
+  $("#prontoLista").prepend(b);
 }
 $("#prontoLista").onclick = async ev => {
   const b = ev.target.closest("[data-salva]"), p = prontos[b?.dataset.salva];

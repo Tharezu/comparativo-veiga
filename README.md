@@ -1,3 +1,3 @@
 # Comparativo Veiga
 
-Arquivos de atualização do aplicativo. O app confere `versao.txt` ao abrir e baixa de `web/` só o que mudou.
+Arquivos de atualização do aplicativo do celular e do programa do computador. Os dois baixam de `web/` só o que mudou: o celular confere `versao.txt`; o computador confere `pc.txt`, que é assinado.

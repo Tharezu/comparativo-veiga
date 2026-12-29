@@ -1,4 +1,4 @@
-/* Liga a tela ao aplicativo Android. No navegador este arquivo não faz nada. */
+/* Liga a tela ao aplicativo Android e ao programa do computador (Aparelho.pc). No navegador este arquivo não faz nada. */
 "use strict";
 if (window.Aparelho) {
   /* Os comparativos ficam guardados no próprio aparelho */
@@ -37,10 +37,10 @@ if (window.Aparelho) {
 
   const emTexto = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1]); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
   const entrega = async (acao, { filename, data }) => {
-    const erro = Aparelho[acao](filename, data.type, await emTexto(data));
+    const erro = await Aparelho[acao](filename, data.type, await emTexto(data));
     if (erro) throw new Error(erro);
   };
-  const downloads = { save: a => entrega("salva", a), share: a => entrega("compartilha", a) };
+  const downloads = { save: a => entrega("salva", a), ...(!Aparelho.pc && { share: a => entrega("compartilha", a) }) };
   window.claude = { use: async n => ({ db, downloads })[n] || null };
 
   /* Botão voltar do celular: fecha a janela aberta, depois volta da arte para os dados */
@@ -52,9 +52,11 @@ if (window.Aparelho) {
     return false;
   };
 
-  document.querySelector("#meus .dica").textContent = "Guardados neste aparelho.";
-  document.querySelector("#solta b").textContent = "Escolher o PDF da cotação";
-  document.querySelector("#solta span").textContent = "Pode ser mais de um, de operadoras diferentes.";
+  document.querySelector("#meus .dica").textContent = Aparelho.pc ? "Guardados neste computador." : "Guardados neste aparelho.";
+  if (!Aparelho.pc) {
+    document.querySelector("#solta b").textContent = "Escolher o PDF da cotação";
+    document.querySelector("#solta span").textContent = "Pode ser mais de um, de operadoras diferentes.";
+  }
   const pe = document.createElement("p");
   pe.className = "dica versao";
   pe.innerHTML = `Versão ${Number(Aparelho.versao())} · <button type="button" class="link">Procurar atualização</button>`;
