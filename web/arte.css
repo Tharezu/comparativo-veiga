@@ -38,7 +38,9 @@
 .arte .opcao.destaque{border:4px solid var(--ouro)}
 .arte .selo{position:absolute;right:38px;top:-25px;background:var(--ouro);color:#fff;font-weight:700;font-size:20px;line-height:1.3;padding:11px 32px;border-radius:30px;text-transform:uppercase}
 .arte .topo{display:flex;justify-content:space-between;align-items:flex-start;gap:24px}
-.arte.horizontal .topo{flex-direction:column;gap:10px}
+/* no horizontal, nome e preço ocupam linhas próprias da grade: os preços ficam na mesma altura em todas as opções */
+.arte.horizontal .topo{display:contents}
+.arte.horizontal .preco{margin-top:10px}
 .arte h2{font-family:"Arte Serif",serif;font-weight:700;font-size:41px;line-height:1.2;color:var(--navy);overflow-wrap:anywhere}
 .arte.horizontal h2{font-size:36px}
 .arte .operadora{font-weight:700;font-size:21px;line-height:1.3;color:var(--ouro);text-transform:uppercase}
@@ -46,7 +48,8 @@
 .arte .legenda{font-family:"Arte Serif",serif;font-style:italic;font-size:27px;line-height:1.3;color:var(--ouro);margin-top:3px}
 .arte .preco{font-weight:700;font-size:39px;line-height:1.25;color:var(--navy);white-space:nowrap;text-align:right}
 .arte.horizontal .preco{text-align:left;font-size:42px}
-.arte .preco small{display:block;font-weight:400;font-size:22px;color:var(--cinza);white-space:normal}
+.arte .preco small{display:block;font-weight:400;font-size:22px;color:var(--cinza);white-space:normal;max-width:370px;margin-left:auto}
+.arte.horizontal .preco small{max-width:none}
 .arte dl{margin-top:16px}
 .arte.horizontal dl{display:contents}
 .arte .linha{display:grid;grid-template-columns:232px 1fr;column-gap:16px;align-items:baseline;margin-top:9px}

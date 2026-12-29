@@ -71,14 +71,29 @@ function chamaLeitor(pdf) {
 let seq = Date.now();
 const novoPlano = d => ({
   id: "p" + seq++, ativo: true, destaque: false, operadora: "", produto: "", tipo: "", nome: "", acomodacao: "", coparticipacao: "", regras_copart: [],
-  area: null, mes: "", precos: [], total: null, conferido: true,
+  area: null, mes: "", precos: [], total: null, conferido: true, iof: 0, taxa: 0, dental: false, notaPreco: "",
   rede: { hospitais: [], clinicas: [], laboratorios: [] }, redeExtra: "", txt: {}, ...d,
 });
 function comparaVidas() {
-  const grupos = new Set(e.planos.filter(p => p.origem).map(p => p.precos.map(x => `${x.faixa}:${x.vidas}`).join("|")));
+  const grupos = new Set(e.planos.filter(p => p.origem).map(p => p.precos.filter(x => x.vidas).map(x => `${/\d+/.exec(x.faixa)}:${x.vidas}`).sort().join("|")));
   return grupos.size > 1 ? ["As cotações têm vidas ou idades diferentes. Confira se são todas do mesmo cliente."] : [];
 }
+/* Algumas propostas não dizem a acomodação ou a coparticipação, mas o nome do arquivo diz ("EFETIVO QC - SEM COPART") */
+function completaPeloNome(planos, arq) {
+  const n = norm(arq.replace(/\.pdf$/i, "")), achou = new Set();
+  const ac = /\b(qc|enfermaria|enf)\b/.test(n) ? "Enfermaria" : /\b(qp|apartamento|apto)\b/.test(n) ? "Apartamento" : "";
+  const cop = /\bsem copar/.test(n) ? "Sem coparticipação" : /\bcopar\w* parcial/.test(n) ? "Parcial" : /\bcopar\w* total/.test(n) ? "Total" : /\bcom copar/.test(n) ? "Com coparticipação" : "";
+  for (const p of planos) {
+    if (!p.acomodacao && ac) { p.acomodacao = ac; achou.add(ac.toLowerCase()); }
+    if (!p.coparticipacao && cop) { p.coparticipacao = cop; achou.add(/^(Parcial|Total)$/.test(cop) ? `coparticipação ${cop.toLowerCase()}` : cop.toLowerCase()); }
+  }
+  const nomes = [...new Set(planos.map(p => `${p.operadora} ${p.produto}`))].join(", ");
+  const falta = [["acomodacao", "a acomodação"], ["coparticipacao", "a coparticipação"]].filter(([c]) => planos.some(p => !p[c])).map(x => x[1]);
+  return [achou.size ? `${nomes}: a cotação não diz, então tirei do nome do arquivo: ${[...achou].join(", ")}. Confira.` : "",
+    falta.length ? `${nomes}: a cotação não informa ${falta.join(" nem ")}. Preencha na opção.` : ""].filter(Boolean);
+}
 async function lerArquivos(lista) {
+  document.querySelector('[data-secao="cotacao"]').open = true; // é onde aparecem o andamento e os avisos
   const solta = $("#solta"), texto = solta.querySelector("b"), antes = texto.textContent, dica = solta.querySelector("span"), dicaAntes = dica.textContent;
   let leu = false;
   solta.classList.add("lendo");
@@ -90,7 +105,7 @@ async function lerArquivos(lista) {
       if (!new TextDecoder("latin1").decode(bytes.slice(0, 1024)).includes("%PDF")) throw new Error("este arquivo não é um PDF.");
       const d = await chamaLeitor(bytes);
       e.avisos = e.avisos.filter(a => a.arq !== arq.name);
-      d.avisos.forEach(t => e.avisos.push({ arq: arq.name, t }));
+      [...d.avisos, ...completaPeloNome(d.planos, arq.name)].forEach(t => e.avisos.push({ arq: arq.name, t }));
       if (d.planos.length) {
         const nomes = d.planos.map(p => `${p.operadora} ${p.produto}`).join(", ");
         e.avisos.push({ arq: arq.name, ok: d.planos.every(p => p.conferido), t: d.planos.every(p => p.conferido)
@@ -101,10 +116,12 @@ async function lerArquivos(lista) {
       const novas = new Set(d.planos.map(marca));
       e.planos = e.planos.filter(p => p.origem !== arq.name && !(p.origem && novas.has(marca(p))));
       d.planos.forEach(p => e.planos.push(novoPlano({ ...p, origem: arq.name })));
-      if (!e.cliente && !/^(proposta|cota|simula)/i.test(arq.name)) e.cliente = arq.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").replace(/\s*\(\d+\)$/, "").trim();
+      if (!e.cliente && d.cliente) e.cliente = d.cliente;
+      // sequência de números no nome do arquivo costuma ser CPF ou CNPJ: não vai para a arte
+      if (!e.cliente && !/proposta|cotacao|simula|calculo|orcamento/.test(norm(arq.name))) e.cliente = arq.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").replace(/\s*\(\d+\)$/, "").replace(/\d{5,}/g, "").replace(/\s+/g, " ").trim();
       if (d.planos.some(p => !p.tipo)) e.avisos.push({ arq: arq.name, t: `${arq.name}: não achei o tipo do plano (empresarial ou pessoa física). Escolha em cada opção.` });
       const semRede = d.planos.filter(p => !p.rede.hospitais.length).map(p => `${p.operadora} ${p.produto}`);
-      if (semRede.length) e.avisos.push({ arq: arq.name, t: `${semRede.join(", ")}: não encontrei a rede de hospitais nesta cotação. Se precisar, escreva os hospitais na opção.` });
+      if (semRede.length) e.avisos.push({ arq: arq.name, t: `${semRede.join(", ")}: esta cotação não traz a lista de hospitais. Se precisar, escreva os hospitais na opção.` });
       leu ||= d.planos.length > 0;
     } catch (x) { e.avisos.push({ arq: arq.name, t: `${arq.name}: ${x.message}` }); }
   }
@@ -112,7 +129,7 @@ async function lerArquivos(lista) {
   dica.textContent = dicaAntes;
   solta.classList.remove("lendo");
   tudo();
-  if (leu) abreGuia(1);
+  if (leu && catalogo().length) abreGuia(1);
 }
 
 /* ------------------------------------------------------------ editor */
@@ -339,6 +356,10 @@ document.addEventListener("click", async ev => {
   else return;
   tudo();
 });
+/* Seções recolhidas ficam assim neste aparelho */
+const secoes = { ...le("secoes") };
+document.querySelectorAll("[data-secao]").forEach(s => { if (s.dataset.secao in secoes) s.open = secoes[s.dataset.secao]; });
+document.addEventListener("toggle", ev => { const s = ev.target.dataset?.secao; if (s) { secoes[s] = ev.target.open; guarda("secoes", secoes); } }, true);
 document.addEventListener("toggle", ev => { const id = ev.target.dataset?.id; if (id) ev.target.open ? abertos.add(id) : abertos.delete(id); }, true);
 $("#manual").onclick = () => { const p = novoPlano({ precos: (e.planos[0]?.precos || [{ faixa: "", vidas: 1 }]).map(x => ({ faixa: x.faixa, vidas: x.vidas, valor: null })) }); e.planos.push(p); abertos.add(p.id); tudo(); };
 $("#arquivo").onchange = ev => { const f = [...ev.target.files]; ev.target.value = ""; if (f.length) lerArquivos(f); };

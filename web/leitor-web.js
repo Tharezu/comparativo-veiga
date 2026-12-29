@@ -4,7 +4,16 @@ let pronto;
 async function prepara(codigo) {
   importScripts(BASE + "pyodide.js");
   const py = await loadPyodide({ indexURL: BASE, packageBaseUrl: BASE });
-  await py.loadPackage("pymupdf", { messageCallback: () => {} });
+  // o carregamento pode falhar no meio sem dar erro: confere e tenta de novo
+  const falhas = [], tem = () => py.runPython("import importlib, importlib.util\nimportlib.invalidate_caches()\nimportlib.util.find_spec('pymupdf') is not None");
+  let tentativas = 0;
+  for (let n = 0; n < 4 && !tem(); n++) {
+    tentativas = n + 1;
+    if (n) await new Promise(r => setTimeout(r, 400 * n));
+    await py.loadPackage("pymupdf", { messageCallback: () => {}, errorCallback: m => falhas.push(m) }).catch(x => falhas.push(String(x)));
+  }
+  if (tentativas > 1) console.warn(`leitor: carregou na tentativa ${tentativas}`, falhas.join(" | "));
+  if (!tem()) throw new Error("pymupdf não carregou: " + falhas.join(" | "));
   py.FS.writeFile("/home/pyodide/leitor.py", codigo);
   await py.runPythonAsync("import json, leitor");
   return py;

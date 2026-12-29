@@ -1,4 +1,7 @@
-"""Lê a cotação do Simulador Online (PDF) e devolve os dados organizados.
+"""Lê a cotação em PDF e devolve os dados organizados.
+
+Modelos: Simulador Online (com rede credenciada) e as propostas próprias da Amil, SulAmérica, Bradesco (SPG) e
+Porto Saúde, que trazem só preços.
 
 Funciona com PDF que tem texto e com PDF "impresso" (Microsoft Print to PDF),
 em que as letras viraram desenho: nesse caso usa o OCR do próprio Windows.
@@ -118,7 +121,7 @@ def prazo(t):
     return f"{n} {'hora' if m[2].startswith('h') else 'dia'}{'' if n < 2 else 's'}"
 
 
-def linhas_de(palavras):
+def agrupa(palavras):
     """Agrupa palavras (x0,y0,x1,y1,texto) em linhas visuais."""
     linhas = []
     for p in sorted(palavras, key=lambda p: (p[1] + p[3]) / 2):
@@ -131,8 +134,12 @@ def linhas_de(palavras):
                 break
         else:
             linhas.append({"c": c, "h": h, "p": [p]})
+    return linhas
+
+
+def linhas_de(palavras):
     saida = []
-    for l in linhas:
+    for l in agrupa(palavras):
         ps = sorted(l["p"])
         saida.append((min(p[0] for p in ps), l["c"], max(p[2] for p in ps),
                       corrige(" ".join(p[4] for p in ps))))
@@ -279,11 +286,12 @@ async def itens_do_pdf(caminho):
         if doc.needs_pass:
             raise RuntimeError("Este PDF está protegido por senha.")
         total = len(doc)
-    itens, usou_ocr, pular, ocr = [], False, False, None
+    itens, folhas, usou_ocr, pular, ocr = [], [], False, False, None
     vez = asyncio.Semaphore(4)
     with contextlib.nullcontext() if NAVEGADOR else ProcessPoolExecutor(max(1, min(4, total, (os.cpu_count() or 2) // 2))) as nucleos:
         for pg in paginas_do_navegador(caminho) if NAVEGADOR else nucleos.map(prepara_pagina, [caminho] * total, range(total)):
             faixas, todas = pg.faixas, pg.todas
+            folhas.append(Folha(todas, faixas))
             if pg.nativas is None:
                 usou_ocr = True
                 ocr = pg.ocr = ocr or Ocr(4)
@@ -316,7 +324,7 @@ async def itens_do_pdf(caminho):
                     cels[k] = [t for *_, t in await pg.linhas(r) if t]
             await asyncio.gather(*(reler(*e) for e in espera))
             itens += [x[1:] for x in pagina]
-    return itens, usou_ocr
+    return itens, usou_ocr, folhas
 
 
 # ---------------------------------------------------------------- interpretação
@@ -605,7 +613,7 @@ def monta(r, contagem):
                 })
     if not planos:
         r["avisos"].append("Não encontrei a tabela de preços neste PDF. "
-                           "Ele é uma proposta do Simulador Online?")
+                           "Eu leio o Simulador Online e as propostas da Amil, SulAmérica, Bradesco e Porto Saúde.")
     return {"beneficiarios": r["beneficiarios"],
             "planos": planos, "avisos": r["avisos"]}
 
@@ -625,10 +633,292 @@ def rede_do_plano(o, nome, visto=()):
     return saida
 
 
+# ---------------------------------------------------------------- propostas das próprias operadoras
+
+class Folha:
+    """Página já lida: palavras, faixas das tabelas e palavras em negrito."""
+
+    def __init__(self, palavras, faixas, fortes=()):
+        self.palavras, self.faixas, self.fortes = palavras, faixas, set(fortes)
+        self.linhas = sorted((l["c"], corrige(" ".join(q[4] for q in sorted(l["p"])))) for l in agrupa(palavras))
+
+    def tabela(self):
+        """[(y0, y1, [linhas de cada célula], [bordas])]"""
+        for y0, y1, xs in self.faixas:
+            yield y0, y1, [[x for *_, x in linhas_de(self.dentro(a, y0, b, y1))] for a, b in zip(xs, xs[1:])], xs
+
+    def dentro(self, x0, y0, x1, y1):
+        return [p for p in self.palavras if x0 <= (p[0] + p[2]) / 2 <= x1 and y0 <= (p[1] + p[3]) / 2 <= y1]
+
+    def acha(self, rotulo, x=0, y=0):
+        """Posição (x0, y0, x1, y1) do rótulo, procurando a partir de um ponto."""
+        alvo = norm(rotulo).split()
+        for l in agrupa([p for p in self.palavras if p[0] >= x and p[1] >= y]):
+            ps = [(p, norm(p[4])) for p in sorted(l["p"])]
+            ps = [q for q in ps if q[1]]
+            for i in range(len(ps) - len(alvo) + 1):
+                if [q[1] for q in ps[i:i + len(alvo)]] == alvo:
+                    a, b = ps[i][0], ps[i + len(alvo) - 1][0]
+                    return a[0], min(a[1], b[1]), b[2], max(a[3], b[3])
+        return None
+
+    def abaixo(self, rotulo, direita, fundo):
+        """Texto sob um rótulo, até o rótulo da coluna ao lado e o da linha seguinte."""
+        r = self.acha(rotulo)
+        d = r and self.acha(direita, r[2], r[1] - 3)
+        f = d and self.acha(fundo, 0, r[3])
+        return " ".join(x for *_, x in linhas_de(self.dentro(r[0] - 4, r[3], d[0] - 2, f[1]))) if f else ""
+
+
+def folhas_nativas(caminho):
+    folhas = []
+    with pymupdf.open(caminho) as doc:
+        if doc.needs_pass:
+            raise RuntimeError("Este PDF está protegido por senha.")
+        if modelo_de(norm(" ".join(p.get_text() for p in doc))) is None:
+            return []
+        for page in doc:
+            palavras = [p[:5] for p in page.get_text("words")]
+            fortes = [norm(s["text"]) for b in page.get_text("dict")["blocks"] for l in b.get("lines", [])
+                      for s in l["spans"] if s["flags"] & 16 or "bold" in s["font"].lower()]
+            folhas.append(Folha(palavras, Pagina.linhas_da_tabela(Pagina, page) if palavras else [], fortes))
+    return folhas
+
+
+def modelo_de(t):
+    """Algumas propostas perdem letras no texto ("Poro Seguro", "coparicipação"): só se confia em trechos inteiros."""
+    if "distribuicao de planos e faixas etarias" in t and "amil" in t:
+        return proposta_amil
+    if "custo por faixa etaria" in t and "sulamerica" in t:
+        return proposta_sulamerica
+    if "codigo do plano" in t and "valores unitarios" in t and "premio saude" in t:
+        return proposta_bradesco
+    if "tabela geral de premios" in t and "cotacao por faixa etaria" in t and re.search(r"\bport?o s", t):
+        return proposta_porto
+    return None
+
+
+def le_proposta(folhas):
+    modelo = modelo_de(norm(" ".join(t for f in folhas for _, t in f.linhas)))
+    if modelo is None:
+        return None
+    avisos, texto_todo = [], "\n".join(t for f in folhas for _, t in f.linhas)
+    cliente, planos = modelo(folhas, texto_todo, avisos)
+    if not planos:
+        avisos.append("Reconheci a proposta, mas não consegui ler a tabela de preços. Preencha à mão.")
+    for p in planos:
+        if not p["conferido"]:
+            avisos.append(f"{p['operadora']} {p['produto']}: a soma dos valores não fechou com o total da proposta. "
+                          "Confira preços e quantidade de vidas.")
+    # o MEI traz o CPF ou o CNPJ junto do nome: na arte só entra o nome
+    cliente = titulo(re.sub(r"\s+", " ", re.sub(r"[\d./-]*\d[\d./-]*", " ", cliente)).strip(" -"))
+    return {"cliente": cliente, "beneficiarios": [{k: x[k] for k in ("faixa", "vidas")} for x in planos[0]["precos"]] if planos else [],
+            "planos": planos, "avisos": avisos}
+
+
+FAIXAS = ("0 a 18 anos", "19 a 23 anos", "24 a 28 anos", "29 a 33 anos", "34 a 38 anos",
+          "39 a 43 anos", "44 a 48 anos", "49 a 53 anos", "54 a 58 anos", "59 anos ou mais")
+
+
+def qual_faixa(t):
+    """Posição da faixa etária: 'até 18', '00-18', '0 a 18 anos', '59+', '59 adiante'..."""
+    m = re.match(r"^(ate )?(\d{1,2})\b", norm(t).lstrip("+"))
+    if not m:
+        return None
+    return 0 if m[1] else next((i for i, f in enumerate(FAIXAS) if int(m[2]) == int(f.split()[0])), None)
+
+
+def proposta(operadora, nome, produto, tipo, acomodacao, copart, vidas, valores, **mais):
+    """vidas e valores: um por faixa etária, na ordem de FAIXAS."""
+    precos = [{"faixa": f, "vidas": n, "valor": v} for f, n, v in zip(FAIXAS, vidas, valores) if n]
+    return {"operadora": operadora, "nome": nome, "produto": titulo(produto), "tipo": tipo, "acomodacao": acomodacao,
+            "tabela": "", "mes": "", "precos": precos, "total": None, "conferido": False, "coparticipacao": copart,
+            "regras_copart": [], "carencia": None, "area": None,
+            "rede": {"hospitais": [], "clinicas": [], "laboratorios": []}, "iof": 0, "taxa": 0, **mais}
+
+
+def soma(p):
+    return round(sum(x["vidas"] * (x["valor"] or 0) for x in p["precos"]), 2)
+
+
+def fecha_total(planos, base, iof, taxa, total):
+    """IOF e taxa vêm somados para a proposta toda. O total de cada plano sai deles, e o conjunto tem de bater com o documento."""
+    ok = bool(planos) and None not in (base, iof, total) and abs(sum(map(soma, planos)) - base) < .015 \
+        and abs(base + iof + taxa - total) < .015 and all(x["valor"] is not None for p in planos for x in p["precos"])
+    for p in planos:
+        parte = soma(p) / base if ok else 0
+        p["taxa"] = round(taxa * parte, 2)
+        p["iof"] = iof * parte / (soma(p) + p["taxa"]) if ok else 0
+        p["total"] = round(soma(p) + p["taxa"] + iof * parte, 2) if ok else None
+        p["conferido"] = ok
+
+
+def copart_do_nome(t):
+    t = norm(t)
+    if "copar" not in t:
+        return ""
+    return ("Sem coparticipação" if re.search(r"\bsem copar", t) else "Parcial" if "parcial" in t
+            else "Total" if "total" in t else "Com coparticipação")
+
+
+def proposta_amil(folhas, tudo, avisos):
+    planos, atual, faixas = [], None, None
+    for f in folhas:
+        for _, _, cels, _ in f.tabela():
+            um = [texto(c) for c in cels]
+            n = norm(um[0])
+            if n == "plano medico":
+                faixas = [qual_faixa(c) for c in um[1:-1]]
+            elif n.startswith("planos dental"):
+                faixas = None
+            elif faixas and len(um) == len(faixas) + 2:
+                if n == "subtotal" and atual:
+                    atual["total"] = dinheiro(um[-1])
+                elif n == "valor por vida" and atual:
+                    for k, c in zip(faixas, um[1:-1]):
+                        if k is not None:
+                            atual["valores"][k] = dinheiro(c)
+                elif all(c.isdigit() for c in um[1:]):
+                    atual = {"nome": um[0], "vidas": [0] * 10, "valores": [None] * 10, "total": None, "promo": "", "qtd": int(um[-1])}
+                    planos.append(atual)
+                    for k, c in zip(faixas, um[1:-1]):
+                        if k is not None:
+                            atual["vidas"][k] = int(c)
+            elif faixas and atual and "parcela" in n and dinheiro(um[-1]):
+                atual["promo"] = f"{um[0]}: R$ {RE_VALOR.search(um[-1])[1]}"
+    saida = []
+    for a in planos:
+        ac = re.search(r"\b(QC|QP)\b", a["nome"])
+        nome = re.sub(r"\b(QC|QP|SEM COPART\w*|COM COPART\w*|COPART\w*|PARCIAL|TOTAL)\b", "", a["nome"])
+        p = proposta("Amil", a["nome"], produto_sem_marca(re.sub(r"\s+", " ", nome).strip(" -"), "Amil"), "Empresarial",
+                     ACOMODACAO[ac[1]] if ac else "", copart_do_nome(a["nome"]), a["vidas"], a["valores"], notaPreco=a["promo"])
+        p["total"] = a["total"]
+        p["conferido"] = a["total"] is not None and abs(soma(p) - a["total"]) < .015 and sum(a["vidas"]) == a["qtd"]
+        saida.append(p)
+    dental = re.search(r"dental[^\n]*ap[óo]s (\d+) meses:?\s*R\$ ?([\d.,]+)", tudo, re.I)
+    if dental and dinheiro(dental[2]):
+        avisos.append(f"Amil: o plano dental sai de graça no começo e custa R$ {dental[2]} por mês depois de {dental[1]} meses. "
+                      "Não está somado na arte.")
+    cliente = next(filter(None, (f.abaixo("razao social", "cnpj", "nome fantasia") for f in folhas)), "")
+    return cliente, saida
+
+
+def proposta_sulamerica(folhas, tudo, avisos):
+    saida, copart, faixas = [], "", None
+    mei = any(norm(f.abaixo("constituicao da empresa mei", "vigencia do contrato", "dados da corretora")) == "sim" for f in folhas)
+    tipo = "Empresarial (MEI)" if mei else "Empresarial"
+    for f in folhas:
+        for y0, _, cels, _ in f.tabela():
+            pos = [qual_faixa(texto(c)) if len(c) == 1 and "R$" not in c[0] else None for c in cels[1:]]
+            if len(cels) > 5 and None not in pos:
+                faixas = pos
+                acima = [t for y, t in f.linhas if y < y0 and "copar" in norm(t)]
+                copart = copart_do_nome(acima[-1]) if acima else ""
+                continue
+            if not faixas or len(cels) != len(faixas) + 1 or not all(dinheiro(texto(c)) for c in cels[1:]):
+                continue
+            quem = [l for l in cels[0] if l]
+            ac = next((a for l in quem for a in ("Enfermaria", "Apartamento") if norm(a) in norm(l)), "")
+            nomes = [l for l in quem if norm(l) in f.fortes] or [l for l in quem[2:] if not ac or norm(ac) not in norm(l)] or quem[:1]
+            vidas, valores = [0] * 10, [None] * 10
+            for k, c in zip(faixas, cels[1:]):
+                m = re.search(r"(\d+) vidas?\b", texto(c), re.I)
+                vidas[k], valores[k] = int(m[1]) if m else 0, dinheiro(texto(c))
+            nome = " ".join(nomes)
+            saida.append(proposta("SulAmérica", f"{nome} {ac}".strip(), nome, tipo, ac, copart, vidas, valores))
+    saida = [p for p in saida if p["precos"]]
+    dinheiros = r"[^\n]*?R\$ ?([\d.,]+)"
+    m = re.search(rf"Pr[êe]mio Sa[úu]de:{dinheiros}[^\n]*?IOF{dinheiros}[^\n]*?Total{dinheiros}", tudo, re.I)
+    fecha_total(saida, *(map(dinheiro, m.groups()[:2]) if m else (None, None)), 0, dinheiro(m[3]) if m else None)
+    m = re.search(rf"Total da Mensalidade Odonto:{dinheiros}", tudo, re.I)
+    if m and dinheiro(m[1]):
+        avisos.append(f"SulAmérica: o plano odontológico custa mais R$ {m[1]} por mês. Não está somado na arte.")
+    return next(filter(None, (f.abaixo("razao social", "cnpj", "nome fantasia") for f in folhas)), ""), saida
+
+
+def proposta_bradesco(folhas, tudo, avisos):
+    achados = []
+    for f in folhas:
+        perfis = [y for y, t in f.linhas if re.match(r"^perfi?l \d+", norm(t))] or [0]
+        for y0, y1 in zip(perfis, perfis[1:] + [1e9]):
+            cod = f.acha("codigo do plano", 0, y0)
+            rot = cod and next((p for p in f.palavras if norm(p[4]) == "plano" and p[2] < cod[0] and p[1] > y0), None)
+            if not cod or cod[1] > y1:
+                continue
+            fim = next((p[1] for p in f.palavras if norm(p[4]) == "plano" and abs(p[0] - rot[0]) < 4 and p[1] > rot[3] + 12), cod[3] + 20) if rot else cod[3] + 20
+            esq = max((p[2] for p in f.palavras if rot and abs(p[0] - rot[0]) < 4 and rot[1] - 2 < p[1] < rot[3] + 12), default=0)
+            nome = re.sub(r"^sa[úu]de\s+", "", " ".join(t for *_, t in linhas_de(f.dentro(esq + 1, y0 + 6, cod[0] - 1, fim - 1))), flags=re.I)
+            vidas, valores, dental = [0] * 10, [None] * 10, 0
+            for y, t in f.linhas:
+                k = qual_faixa(t) if y0 < y < y1 else None
+                m = re.search(r"((?:R\$ ?[\d.,]+\s*){1,2}) (\d+) ((?:R\$ ?[\d.,]+\s*)+)$", t)
+                if k is not None and m:
+                    un = [dinheiro(x) for x in re.findall(r"[\d.]+,\d\d", m[1])]
+                    vidas[k], valores[k] = int(m[2]), round(sum(un), 2)
+                    dental += vidas[k] * sum(un[1:])
+            igual = next((a for a in achados if (a[0], a[2]) == (nome, valores)), None)
+            if igual:  # o mesmo plano para sócios e funcionários é uma opção só
+                igual[1][:] = [a + b for a, b in zip(igual[1], vidas)]
+                igual[3] += dental
+            else:
+                achados.append([nome, vidas, valores, dental])
+    saida = [proposta("Bradesco", n, n, "Empresarial", "", copart_do_nome(n), v, x, dental=d > 0) for n, v, x, d in achados]
+    saida = [p for p in saida if p["precos"]]
+
+    def linha(nome):
+        m = re.search(rf"^{nome}\s+R\$ ?([\d.,]+)$", tudo, re.M | re.I)
+        return dinheiro(m[1]) if m else None
+    fecha_total(saida, linha("Total Geral"), linha(r"I\.?\s?O\.?\s?F\.? Sa[úu]de"), 0, linha("Demais Parcelas"))
+    primeira, demais = linha("Total 1. Parcela"), linha("Demais Parcelas")
+    if primeira and demais and primeira != demais:
+        avisos.append(f"Bradesco: a 1ª parcela é de R$ {f'{primeira:.2f}'.replace('.', ',')}, diferente das demais.")
+    return "", saida
+
+
+def proposta_porto(folhas, tudo, avisos):
+    # os valores por idade estão na tabela geral; a quantidade de pessoas, no fim da proposta
+    tabela, copart, ac, cotados, atual, no_fim = [], "", "", [], None, False
+    for t in tudo.split("\n"):
+        n = norm(t)
+        if n.startswith("tabela geral de premios"):
+            copart = "Sem coparticipação" if " sem " in n else "Com coparticipação"
+        elif n in ("apartamento", "enfermaria"):
+            ac = titulo(n)
+        elif "cotacao por faixa etaria" in n:
+            no_fim = True
+        elif m := re.match(r"^(.+?)((?:\s+\d+[.,]\d\d){10})$", t):
+            tabela.append((norm(m[1]), copart, ac, [float(x.replace(",", ".")) for x in m[2].split()]))
+        elif no_fim and (m := re.match(r"^(.+?)\s+R\$ ?([\d.,]+)$", t)):
+            atual = {"nome": m[1], "total": dinheiro(m[2]), "vidas": [0] * 10}
+            cotados.append(atual)
+        elif atual and (m := re.match(r"^(\d+.*?)\s+(\d+)$", t)) and "ano" in n and qual_faixa(m[1]) is not None:
+            atual["vidas"][qual_faixa(m[1])] = int(m[2])
+    saida, ok = [], True
+    for c in cotados:
+        linhas = [l for l in tabela if l[0] == norm(c["nome"])
+                  and abs(sum(a * b for a, b in zip(c["vidas"], l[3])) - (c["total"] or 0)) < .015]
+        _, cop, acomodacao, valores = linhas[0] if linhas else ("", "", "", [None] * 10)
+        ok = ok and len(linhas) == 1
+        produto = re.sub(r"\s+", " ", re.sub(r"\b(COPAR\w*|Q|E)\b", "", c["nome"])).strip()
+        saida.append(proposta("Porto Saúde", c["nome"], produto, "Empresarial", acomodacao, cop, c["vidas"], valores))
+    m = re.search(r"valor total mensal(.*?)principais caracter", tudo, re.S | re.I)
+    linhas = [[dinheiro(x) for x in re.findall(r"R\$ ?([\d.,]+)", l)] for l in (m[1] if m else "").split("\n")]
+    partes = next((l for l in linhas if len(l) == 3), [None] * 3)
+    total = next((l[0] for l in linhas if len(l) == 1), None)
+    fecha_total(saida if ok else [], partes[0], partes[2], partes[1] or 0, total)
+    m = re.search(r"^\d\d\.\d{3}\.\d{3}/\d{4}-\d\d\s+-\s+(.+)$", tudo, re.M)
+    return m[1] if m else "", saida
+
+
 async def le_cotacao(caminho):
-    itens, usou_ocr = await itens_do_pdf(caminho)
-    dados = interpreta(itens)
+    dados, usou_ocr = le_proposta(folhas_nativas(caminho)), False
+    if dados is None:
+        itens, usou_ocr, folhas = await itens_do_pdf(caminho)
+        dados = usou_ocr and le_proposta(folhas) or interpreta(itens)
     dados["ocr"] = usou_ocr
+    if usou_ocr and not (dados["planos"] and all(p["conferido"] for p in dados["planos"])):
+        dados["avisos"].append("Este PDF foi salvo por impressão e as letras viraram imagem. Com o arquivo original, "
+                               "baixado do site da operadora, a leitura é completa.")
     dados["legenda"] = SERVICOS
     return dados
 

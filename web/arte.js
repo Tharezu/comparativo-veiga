@@ -3,7 +3,7 @@
 
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const norm = t => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-const reais = v => "R$ " + v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const reais = v => "R$\u00a0" + v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const TIPOS = { hospitais: "Hospitais", clinicas: "Clínicas", laboratorios: "Laboratórios" };
 const NUMEROS = ["", "Uma opção", "Duas opções", "Três opções", "Quatro opções", "Cinco opções", "Seis opções"];
 
@@ -12,8 +12,19 @@ const vidas = p => p.precos.reduce((s, x) => s + (Number(x.vidas) || 0), 0);
 
 function total(p) {
   const completos = p.precos.length && p.precos.every(x => x.valor != null && x.valor !== "");
-  return completos ? Math.round(p.precos.reduce((s, x) => s + x.valor * x.vidas, 0) * 100) / 100 : p.total;
+  return completos ? centavos((somaVidas(p) + (p.taxa || 0)) * (1 + (p.iof || 0))) : p.total;
 }
+const centavos = v => Math.round((v + 1e-7) * 100) / 100;
+const somaVidas = p => p.precos.reduce((s, x) => s + x.valor * x.vidas, 0);
+/* O que o total tem além da soma das pessoas. As seguradoras cobram IOF por cima da tabela. */
+function cobrancas(p) {
+  const t = total(p), iof = p.iof && t != null ? centavos(t - somaVidas(p) - (p.taxa || 0)) : 0;
+  const inclui = [p.dental && "plano dental", iof > 0 && `IOF de ${reais(iof)}`, p.taxa && `taxa de inscrição de ${reais(p.taxa)}`].filter(Boolean);
+  const lista = inclui.length > 1 ? inclui.slice(0, -1).join(", ") + " e " + inclui.at(-1) : inclui[0];
+  return [lista && "com " + lista, p.notaPreco].filter(Boolean).join(". ");
+}
+/* A opção mostra algum hospital, clínica ou laboratório na arte? */
+const temRede = p => p.rede.hospitais.length > 0 || !!(p.redeExtra || "").trim();
 
 function legenda(p, e) {
   const lista = ativos(e);
@@ -33,7 +44,7 @@ const AUTO = {
   acomodacao: p => ({ Enfermaria: "Enfermaria (quarto compartilhado)", Apartamento: "Apartamento (quarto individual)" }[p.acomodacao] || p.acomodacao || ""),
   coparticipacao: p => (p.coparticipacao || "").replace(/\s*\([^)]*\)$/, ""), // sem o percentual e o limite: ele passa isso à parte
   atencao: () => "",
-  notaPreco: () => "",
+  notaPreco: p => cobrancas(p),
 };
 /* O que o corretor escreveu vale mais do que o texto automático */
 const campo = (p, nome, e) => p.txt[nome] ?? AUTO[nome](p, e);
@@ -124,7 +135,7 @@ function opcoesHtml(ops, e) {
     <dl>${usadas.filter(([id]) => lado || dados[k][id]).map(([id, nome]) => `<div class="linha${id in TIPOS ? " rede" : ""}"><dt>${nome}</dt><dd class="${id}">${dados[k][id] || "—"}</dd></div>`).join("")}</dl>
   </section>`;
   }).join("");
-  const grade = lado ? ` style="--colunas:${ops.length < 3 ? 2 : 1};grid-template-columns:repeat(${ops.length},minmax(0,1fr));grid-template-rows:repeat(${usadas.length + 2},auto) 1fr"` : "";
+  const grade = lado ? ` style="--colunas:${ops.length < 3 ? 2 : 1};grid-template-columns:repeat(${ops.length},minmax(0,1fr));grid-template-rows:repeat(${usadas.length + 3},auto) 1fr"` : "";
   return `<div class="opcoes"${grade}>${cartoes}</div>`;
 }
 
@@ -133,7 +144,7 @@ const AUTO_GERAL = {
     const nomes = [...new Set(e.regioes.map(local))];
     return nomes.length > 4 ? `${nomes.slice(0, 3).join(", ")} e mais ${nomes.length - 3}` : nomes.join(", ").replace(/, ([^,]*)$/, " e $1");
   },
-  sub: e => !ativos(e).length ? "Preço, acomodação e rede de cada opção." : `${NUMEROS[ativos(e).length] || ativos(e).length + " opções"}${ativos(e).length > 1 ? " lado a lado" : ""}: preço, acomodação e rede.`,
+  sub: e => !ativos(e).length ? "Preço, acomodação e rede de cada opção." : `${NUMEROS[ativos(e).length] || ativos(e).length + " opções"}${ativos(e).length > 1 ? " lado a lado" : ""}: ${ativos(e).some(temRede) ? "preço, acomodação e rede" : "preço e acomodação"}.`,
   nota: e => {
     const meses = [...new Set(ativos(e).map(p => p.mes).filter(Boolean))];
     return `${meses.length ? `Tabela de ${meses.join(", ").toLowerCase().replace(/(\D) (\d{4})/g, "$1 de $2")}. ` : ""}Preços e rede podem mudar sem aviso da operadora.`;
@@ -142,14 +153,14 @@ const AUTO_GERAL = {
 const geral = (e, nome) => e.txt[nome] ?? AUTO_GERAL[nome](e);
 
 function arteHtml(e) {
-  const lista = ativos(e), porPagina = e.formato === "horizontal" ? 4 : 3, paginas = [];
+  const lista = ativos(e), porPagina = e.formato === "horizontal" || !lista.some(temRede) ? 4 : 3, paginas = [];
   const grupos = Math.max(1, Math.ceil(lista.length / porPagina)), tam = Math.ceil(lista.length / grupos) || 1;
   for (let g = 0; g < grupos; g++) paginas.push(lista.slice(g * tam, (g + 1) * tam));
   const n = lista.length ? Math.max(...lista.map(vidas)) : 0;
   const pilulas = [[e.cliente, ""], [[n ? `${n} ${n === 1 ? "vida" : "vidas"}` : "", tiposDe(e).length === 1 ? tiposDe(e)[0] : ""].filter(Boolean).join(" • "), "clara"], [geral(e, "regiao"), "clara"]]
     .filter(x => x[0]).map(([t, c]) => `<span class="pilula ${c}">${esc(t)}</span>`).join("");
   const f = e.perfil;
-  return paginas.map((ops, i) => `<div class="arte ${e.formato}${ops.length > 1 ? " cheia" : ""}">
+  return paginas.map((ops, i) => `<div class="arte ${e.formato}${ops.length > (ops.some(temRede) ? 1 : 2) ? " cheia" : ""}">
     <header><div class="marca">${esc(f.marca)}</div><h1>${esc(e.titulo1)} <em>${esc(e.titulo2)}</em></h1>
       ${geral(e, "sub") ? `<p class="sub">${esc(geral(e, "sub"))}</p>` : ""}<div class="pilulas">${pilulas}</div></header>
     ${opcoesHtml(ops, e)}

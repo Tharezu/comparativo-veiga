@@ -25,8 +25,8 @@
 </nav>
 <main>
   <div class="editor" id="editor">
-    <section>
-      <h2>Cotação</h2>
+    <details class="secao" data-secao="cotacao" open>
+      <summary><h2>Cotação</h2></summary>
       <label class="solta" id="solta">
         <input type="file" id="arquivo" accept="application/pdf,.pdf" multiple>
         <b>Solte aqui o PDF da cotação</b>
@@ -34,33 +34,33 @@
       </label>
       <button id="manual" class="link">Adicionar uma opção à mão</button>
       <div id="avisos" role="status"></div>
-    </section>
-    <section>
-      <h2>Cliente</h2>
+    </details>
+    <details class="secao" data-secao="cliente" open>
+      <summary><h2>Cliente</h2></summary>
       <div class="dupla">
         <label>Nome<input data-g="cliente"></label>
         <label>Região na arte<input data-t="regiao"></label>
       </div>
-    </section>
-    <section>
-      <h2>Opções</h2>
+    </details>
+    <details class="secao" data-secao="opcoes" open>
+      <summary><h2>Opções</h2></summary>
       <div id="planos"></div>
-    </section>
-    <section id="secaoRede" hidden>
-      <h2>Regiões e hospitais</h2>
+    </details>
+    <details class="secao" data-secao="rede" id="secaoRede" hidden open>
+      <summary><h2>Regiões e hospitais</h2></summary>
       <p class="dica" id="resumoRegioes"></p>
       <div class="ferramentas"><button data-passo="1">Escolher regiões</button><button data-passo="2">Escolher hospitais</button></div>
       <label class="marca-linha"><input type="checkbox" data-g="servicos"> Mostrar os serviços (pronto-socorro, maternidade…)</label>
       <div id="escolhidos"></div>
-    </section>
-    <section>
-      <h2>Padrões</h2>
+    </details>
+    <details class="secao" data-secao="padroes" open>
+      <summary><h2>Padrões</h2></summary>
       <p class="dica">Guarde o formato e os textos da arte para usar de novo. Toque em um para aplicar.</p>
       <div id="padroes"></div>
       <div class="nome-padrao"><input id="padraoNome" placeholder="Nome do padrão" aria-label="Nome do padrão" maxlength="40"><button type="button" id="padraoSalva">Salvar o atual</button></div>
-    </section>
-    <section>
-      <h2>Textos da arte</h2>
+    </details>
+    <details class="secao" data-secao="textos" open>
+      <summary><h2>Textos da arte</h2></summary>
       <div class="dupla">
         <label>Título<input data-g="titulo1"></label>
         <label>Título em dourado<input data-g="titulo2"></label>
@@ -69,17 +69,16 @@
       <label>Quadro azul<textarea data-g="fecho" rows="3"></textarea></label>
       <label>Observação do rodapé<textarea data-t="nota" rows="2"></textarea></label>
       <label class="marca-linha"><input type="checkbox" data-g="faixas"> Mostrar o valor de cada pessoa</label>
-    </section>
-    <section>
-      <details><summary>Seus dados</summary>
-        <div class="dupla">
-          <label>Marca<input data-f="marca"></label><label>Nome<input data-f="nome"></label>
-          <label>Cargo<input data-f="cargo"></label><label>Telefone<input data-f="telefone"></label>
-          <label>E-mail<input data-f="email"></label><label>Instagram<input data-f="instagram"></label>
-        </div>
-        <label>Endereço<input data-f="endereco"></label>
-      </details>
-    </section>
+    </details>
+    <details class="secao" data-secao="perfil">
+      <summary><h2>Seus dados</h2></summary>
+      <div class="dupla">
+        <label>Marca<input data-f="marca"></label><label>Nome<input data-f="nome"></label>
+        <label>Cargo<input data-f="cargo"></label><label>Telefone<input data-f="telefone"></label>
+        <label>E-mail<input data-f="email"></label><label>Instagram<input data-f="instagram"></label>
+      </div>
+      <label>Endereço<input data-f="endereco"></label>
+    </details>
   </div>
   <div id="divisor" role="separator" aria-orientation="vertical" aria-label="Ajustar a largura dos dados e da arte" tabindex="0" title="Arraste para ajustar. Dois cliques voltam ao tamanho original."></div>
   <div class="previa">
