@@ -1,7 +1,8 @@
-versao 4
-casca 1
+versao 5
+casca 3
+apk https://raw.githubusercontent.com/Tharezu/comparativo-veiga/main/apk/ComparativoVeiga.apk#3
 d771eb8dba600ce2910289df76bdc1bfa1f951d674cf6898e52e54e60bd82e6f aparelho.js
-08e6ff8292b5961e2dc0553aff1cd902f9242a8684b2d47e885841723a5aab68 app.js
+99bcf1563055891b03904ab323aa3d14624f42bcae621a161f4e844a8d014195 app.js
 df8a2eb10f26890543a14714f16c44f4ff40ded46ac870607b6d556e68c4a60d arte.css
 361a8e697c4758203f81b03072ae1301693dab74d9077bc0c5de84cec3f8df58 arte.js
 723d607d028c40b50a88b84f792588bd883efbaa45d883c0fb76dfb284b99a42 desenho.js

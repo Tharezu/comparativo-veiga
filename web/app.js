@@ -20,6 +20,9 @@ function poePadrao(x, nome) {
 }
 const novoComparativo = () => poePadrao(vazio(), padroes.usar);
 let e = { ...novoComparativo(), ...le("rascunho") };
+/* O aplicativo que chega por atualização vem sem os contatos do corretor: valem os que já estão neste aparelho */
+e.perfil = { ...PERFIL, ...e.perfil, ...le("perfil") };
+if (e.perfil.nome) guarda("perfil", e.perfil);
 let abertos = new Set();
 
 /* ------------------------------------------------------------ avisos */
