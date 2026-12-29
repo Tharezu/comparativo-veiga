@@ -42,7 +42,7 @@ const AUTO = {
   acomodacao: p => ({ Enfermaria: "Enfermaria (quarto compartilhado)", Apartamento: "Apartamento (quarto individual)" }[p.acomodacao] || p.acomodacao || ""),
   coparticipacao: p => (p.coparticipacao || "").replace(/\s*\([^)]*\)$/, ""), // sem o percentual e o limite: ele passa isso à parte
   atencao: () => "",
-  notaPreco: p => p.notaPreco || "",
+  notaPreco: () => "", // a arte mostra só valores: desconto ele passa ao cliente ou escreve no texto
   adendo,
 };
 /* O que o corretor escreveu vale mais do que o texto automático */

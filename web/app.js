@@ -71,7 +71,7 @@ function chamaLeitor(pdf) {
 let seq = Date.now();
 const novoPlano = d => ({
   id: "p" + seq++, ativo: true, destaque: false, operadora: "", produto: "", tipo: "", nome: "", acomodacao: "", coparticipacao: "", regras_copart: [],
-  area: null, mes: "", precos: [], total: null, conferido: true, iof: 0, taxa: 0, dental: false, notaPreco: "",
+  area: null, mes: "", precos: [], total: null, conferido: true, iof: 0, taxa: 0, dental: false,
   rede: { hospitais: [], clinicas: [], laboratorios: [] }, redeExtra: "", txt: {}, ...d,
 });
 function comparaVidas() {
@@ -150,7 +150,7 @@ function desenhaPlanos() {
         <label>Valor por vida<input inputmode="decimal" data-preco="valor" data-k="${k}" data-id="${p.id}" value="${x.valor == null ? "" : esc(Number(x.valor).toFixed(2).replace(".", ","))}"></label>
         <button data-tira="${k}" data-id="${p.id}" aria-label="Remover faixa">×</button></div>`).join("")}
       <button class="link" data-faixa="${p.id}">Adicionar faixa etária</button>
-      ${entrada(p, "notaPreco", "Observação do preço (ex.: a partir da 7ª mensalidade, R$ 486,01)")}
+      ${entrada(p, "notaPreco", "Observação do preço (só aparece se você escrever)")}
       ${entrada(p, "adendo", "Adendo do total, em letra bem pequena")}
       <div class="dupla">${entrada(p, "acomodacao", "Acomodação")}${entrada(p, "coparticipacao", "Coparticipação")}</div>
       ${entrada(p, "atencao", "Ponto de atenção", 1)}

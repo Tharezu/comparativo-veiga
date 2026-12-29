@@ -782,19 +782,17 @@ def proposta_amil(folhas, tudo, avisos):
                         if k is not None:
                             atual["valores"][k] = dinheiro(c)
                 elif all(c.isdigit() for c in um[1:]):
-                    atual = {"nome": um[0], "vidas": [0] * 10, "valores": [None] * 10, "total": None, "promo": "", "qtd": int(um[-1])}
+                    atual = {"nome": um[0], "vidas": [0] * 10, "valores": [None] * 10, "total": None, "qtd": int(um[-1])}
                     planos.append(atual)
                     for k, c in zip(faixas, um[1:-1]):
                         if k is not None:
                             atual["vidas"][k] = int(c)
-            elif faixas and atual and "parcela" in n and dinheiro(um[-1]):
-                atual["promo"] = f"{um[0]}: R$ {RE_VALOR.search(um[-1])[1]}"
     saida = []
     for a in planos:
         ac = re.search(r"\b(QC|QP)\b", a["nome"])
         nome = re.sub(r"\b(QC|QP|SEM COPART\w*|COM COPART\w*|COPART\w*|PARCIAL|TOTAL)\b", "", a["nome"])
         p = proposta("Amil", a["nome"], produto_sem_marca(re.sub(r"\s+", " ", nome).strip(" -"), "Amil"), "Empresarial",
-                     ACOMODACAO[ac[1]] if ac else "", copart_do_nome(a["nome"]), a["vidas"], a["valores"], notaPreco=a["promo"])
+                     ACOMODACAO[ac[1]] if ac else "", copart_do_nome(a["nome"]), a["vidas"], a["valores"])
         p["total"] = a["total"]
         p["conferido"] = a["total"] is not None and abs(soma(p) - a["total"]) < .015 and sum(a["vidas"]) == a["qtd"]
         saida.append(p)
