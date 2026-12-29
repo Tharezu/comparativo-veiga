@@ -8,7 +8,18 @@ const vazio = () => ({
   fecho: "Por que não olhar só o preço: a opção mais barata pode custar mais no uso, ou deixar de fora o hospital que você quer.",
   servicos: true, faixas: true, txt: {}, planos: [], rede: {}, avisos: [], perfil: { ...PERFIL, ...le("perfil") },
 });
-let e = { ...vazio(), ...le("rascunho") };
+/* Padrões: o formato e os textos da arte guardados com um nome. Um comparativo novo já começa com o que estiver em uso. */
+const DO_PADRAO = ["formato", "titulo1", "titulo2", "fecho", "servicos", "faixas"], TXT_DO_PADRAO = ["sub", "nota"];
+let padroes = { lista: [], usar: "", ...le("padroes") };
+const tiraPadrao = x => ({ ...Object.fromEntries(DO_PADRAO.map(c => [c, x[c]])), txt: Object.fromEntries(TXT_DO_PADRAO.filter(c => c in x.txt).map(c => [c, x.txt[c]])) });
+const padraoDe = nome => padroes.lista.find(p => p.nome === nome)?.arte || tiraPadrao(vazio());
+function poePadrao(x, nome) {
+  const { txt, ...resto } = padraoDe(nome);
+  TXT_DO_PADRAO.forEach(c => delete x.txt[c]);
+  return Object.assign(x, resto, { txt: { ...x.txt, ...txt } });
+}
+const novoComparativo = () => poePadrao(vazio(), padroes.usar);
+let e = { ...novoComparativo(), ...le("rascunho") };
 let abertos = new Set();
 
 /* ------------------------------------------------------------ avisos */
@@ -19,14 +30,15 @@ function avisa(t, tempo = 6000) {
   if (tempo) relogio = setTimeout(() => { $("#aviso").textContent = ""; }, tempo);
 }
 /* Pergunta de sim ou não, dentro da própria página */
-function pergunta(texto, sim) {
+function pergunta(texto, sim, nao = "Cancelar") {
   const d = $("#pergunta");
   $("#perguntaTexto").textContent = texto;
   $("#perguntaSim").textContent = sim;
+  $("#perguntaNao").textContent = nao;
   return new Promise(ok => {
-    let r = false;
+    let r = null; // fechou sem escolher
     $("#perguntaSim").onclick = () => { r = true; d.close(); };
-    $("#perguntaNao").onclick = () => d.close();
+    $("#perguntaNao").onclick = () => { r = false; d.close(); };
     d.onclose = () => ok(r);
     d.showModal();
   });
@@ -56,7 +68,7 @@ function chamaLeitor(pdf) {
 let seq = Date.now();
 const novoPlano = d => ({
   id: "p" + seq++, ativo: true, destaque: false, operadora: "", produto: "", tipo: "", nome: "", acomodacao: "", coparticipacao: "", regras_copart: [],
-  carencia: null, colCarencia: 0, area: null, mes: "", precos: [], total: null, conferido: true,
+  area: null, mes: "", precos: [], total: null, conferido: true,
   rede: { hospitais: [], clinicas: [], laboratorios: [] }, redeExtra: "", txt: {}, ...d,
 });
 function comparaVidas() {
@@ -120,8 +132,6 @@ function desenhaPlanos() {
       <button class="link" data-faixa="${p.id}">Adicionar faixa etária</button>
       ${entrada(p, "notaPreco", "Observação do preço (ex.: a partir da 7ª mensalidade, R$ 486,01)")}
       <div class="dupla">${entrada(p, "acomodacao", "Acomodação")}${entrada(p, "coparticipacao", "Coparticipação")}</div>
-      ${p.carencia ? `<label>Situação do cliente para carência<select data-col="${p.id}">${p.carencia.colunas.map((c, k) => `<option value="${k}" ${k === p.colCarencia ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>` : ""}
-      ${entrada(p, "carencia", "Carência", 1)}
       ${entrada(p, "atencao", "Ponto de atenção", 1)}
       <div class="chips" data-chips="${p.id}"></div>
       <label>Outros itens da rede (um por linha)<textarea rows="2" data-extra="${p.id}">${esc(p.redeExtra)}</textarea></label>
@@ -232,6 +242,7 @@ function sincroniza() {
   $("#avisos").innerHTML = [...e.avisos, ...comparaVidas().map(t => ({ t }))].map(a => `<p class="${a.ok ? "ok" : ""}">${esc(a.t)}</p>`).join("");
   const nada = !ativos(e).length;
   $("#png").disabled = $("#pdf").disabled = nada;
+  desenhaPadroes();
   previa();
   guarda("rascunho", e);
   agenda();
@@ -243,6 +254,30 @@ function previa() {
   alvo.querySelectorAll(".arte").forEach(a => { a.style.zoom = z; });
 }
 function tudo() { desenhaPlanos(); desenhaRede(); sincroniza(); }
+
+/* ------------------------------------------------------------ padrões */
+function desenhaPadroes() {
+  const atual = JSON.stringify(tiraPadrao(e)), igual = a => JSON.stringify(a) === atual;
+  $("#padroes").innerHTML = [{ nome: "", arte: tiraPadrao(vazio()) }, ...padroes.lista].map(({ nome, arte }) => `<div class="salvo ${igual(arte) ? "atual" : ""}">
+    <button type="button" data-padrao="${esc(nome)}"><b>${esc(nome || "Original")}</b><small>${[arte.formato === "horizontal" ? "Horizontal" : "Vertical", padroes.usar === nome ? "os novos começam com este" : ""].filter(Boolean).join(" · ")}</small></button>
+    ${nome ? `<button type="button" data-tirapadrao="${esc(nome)}">Excluir</button>` : ""}</div>`).join("");
+}
+function mudaPadroes(d) { padroes = { ...padroes, ...d }; gravaPadroes(); desenhaPadroes(); }
+$("#padraoSalva").onclick = async () => {
+  const nome = $("#padraoNome").value.trim();
+  if (!nome) { $("#padraoNome").focus(); return avisa("Dê um nome para este padrão."); }
+  if (padroes.lista.some(p => p.nome === nome) && !await pergunta(`Já existe o padrão "${nome}". Trocar pelo que está na tela?`, "Trocar")) return;
+  mudaPadroes({ lista: [...padroes.lista.filter(p => p.nome !== nome), { nome, arte: tiraPadrao(e) }], usar: nome });
+  $("#padraoNome").value = "";
+  avisa(`Padrão "${nome}" salvo. Os próximos comparativos já começam com ele.`);
+};
+$("#padroes").onclick = async ev => {
+  const d = ev.target.closest("button")?.dataset;
+  if (!d) return;
+  if ("padrao" in d) { poePadrao(e, d.padrao); mudaPadroes({ usar: d.padrao }); tudo(); }
+  else if (d.tirapadrao && await pergunta(`Excluir o padrão "${d.tirapadrao}"?`, "Excluir"))
+    mudaPadroes({ lista: padroes.lista.filter(p => p.nome !== d.tirapadrao), usar: padroes.usar === d.tirapadrao ? "" : padroes.usar });
+};
 
 /* ------------------------------------------------------------ eventos */
 const plano = id => e.planos.find(p => p.id === id);
@@ -259,7 +294,6 @@ document.addEventListener("input", ev => {
   }
   else if (d.extra) plano(d.extra).redeExtra = el.value;
   else if (d.ativo) plano(d.ativo).ativo = el.checked;
-  else if (d.col) { const p = plano(d.col), cols = JSON.stringify(p.carencia.colunas); e.planos.filter(x => x.carencia && JSON.stringify(x.carencia.colunas) === cols).forEach(x => { x.colCarencia = +el.value; }); desenhaPlanos(); }
   else if (d.rede) { if (el.checked) e.rede[d.rede] = ""; else delete e.rede[d.rede]; contaGuia(catalogo()); }
   else if (d.regiao) { e.regioes = el.checked ? [...e.regioes, d.regiao] : e.regioes.filter(r => r !== d.regiao); contaGuia(catalogo()); }
   else if (d.rotulo) e.rede[d.rotulo] = el.value;
@@ -303,11 +337,32 @@ addEventListener("resize", previa);
 
 /* ------------------------------------------------------------ novo e baixar */
 $("#novo").onclick = async () => {
-  if (!e.planos.length) return comeca(vazio());
-  if (nuvem.db) return troca(vazio());
-  if (await pergunta("Começar outro comparativo? O atual não está salvo e será perdido.", "Começar outro")) comeca(vazio());
+  if (!e.planos.length) return comeca(novoComparativo());
+  if (nuvem.db) return troca(novoComparativo());
+  if (await pergunta("Começar outro comparativo? O atual não está salvo e será perdido.", "Começar outro")) comeca(novoComparativo());
 };
 $("#solta").addEventListener("click", () => { chamaLeitor().catch(() => {}); }); // já vai preparando enquanto a pessoa escolhe o arquivo
+
+/* Cotação que chegou de fora: "Abrir com" ou "Compartilhar" no celular */
+let recebendo = false;
+window.recebe = async () => {
+  if (recebendo) return;
+  recebendo = true;
+  try {
+    while (!nuvem.pronta || $("main").inert || $("#solta").classList.contains("lendo")) await new Promise(r => setTimeout(r, 200));
+    for (let l; (l = JSON.parse(window.Aparelho.chegou())).length;) {
+      const arqs = await Promise.all(l.map(async ({ id, nome }) => new File([await (await fetch(`chegou/${id}`)).blob()], nome)));
+      document.querySelectorAll("dialog[open]").forEach(d => d.close());
+      document.querySelector('[data-aba="dados"]').click();
+      if (e.planos.length) {
+        const junta = await pergunta(`Esta cotação é para o comparativo aberto${e.cliente ? ` (${e.cliente})` : ""}?`, "Sim, juntar", "Não, começar outro");
+        if (junta === null || (!junta && !await troca(novoComparativo()))) continue;
+      }
+      await lerArquivos(arqs);
+    }
+  } catch { avisa("Não consegui abrir a cotação. Tente escolher o arquivo por aqui."); }
+  recebendo = false;
+};
 
 let prontos = [];
 async function baixar(tipo) {

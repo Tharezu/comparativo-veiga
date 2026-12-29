@@ -63,7 +63,7 @@ function acompanha(id, manterMeu) {
   nuvem.solta = docEstado(id).onSnapshot(async s => {
     if (!s.metadata.fromCache && !s.exists) abrindo(false);
     if (!s.exists) {
-      if (!s.metadata.fromCache && nuvem.id === id && nuvem.salvo && !nuvem.sujo && !nuvem.gravando) { avisa("Este comparativo foi excluído no outro aparelho."); comeca(vazio()); }
+      if (!s.metadata.fromCache && nuvem.id === id && nuvem.salvo && !nuvem.sujo && !nuvem.gravando) { avisa("Este comparativo foi excluído no outro aparelho."); comeca(novoComparativo()); }
       return;
     }
     const d = s.data();
@@ -122,6 +122,16 @@ async function ligaNuvem() {
     guarda("perfil", e.perfil);
     sincroniza();
   }, () => {});
+  db.doc("ajustes/padroes").onSnapshot(s => {
+    if (!s.exists || s.data().aparelho === APARELHO) return;
+    padroes = { lista: s.data().lista, usar: s.data().usar };
+    guarda("padroes", padroes);
+    desenhaPadroes();
+  }, () => {});
+}
+function gravaPadroes() {
+  guarda("padroes", padroes);
+  nuvem.db?.doc("ajustes/padroes").set({ aparelho: APARELHO, ...padroes }).catch(() => {});
 }
 let relogioPerfil;
 function gravaPerfil() {
@@ -150,7 +160,7 @@ $("#meusLista").onclick = async ev => {
     excluindo = "";
     const id = d.exclui;
     try {
-      if (id === e.id) { nuvem.sujo = false; clearTimeout(nuvem.relogio); guarda("pendente", null); comeca(vazio()); }
+      if (id === e.id) { nuvem.sujo = false; clearTimeout(nuvem.relogio); guarda("pendente", null); comeca(novoComparativo()); }
       await nuvem.db.doc(`comparativos/${id}`).delete();
       await docEstado(id).delete();
     } catch { avisa("Não consegui excluir. Tente de novo."); }

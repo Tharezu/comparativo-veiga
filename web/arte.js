@@ -15,22 +15,6 @@ function total(p) {
   return completos ? Math.round(p.precos.reduce((s, x) => s + x.valor * x.vidas, 0) * 100) / 100 : p.total;
 }
 
-/* Carência resumida, a partir da coluna escolhida na tabela da cotação */
-const ITENS_CARENCIA = [
-  ["Consultas", /^consulta(?!.*(pronto|urgencia))/],
-  ["Exames simples", /^exames.*(basico|simples)/],
-  ["Internação", /^interna(?!.*(obstet|parto|psiq))/],
-  ["Parto", /parto|obstet/],
-];
-function carencia(p) {
-  if (!p.carencia) return "";
-  const col = p.colCarencia || 0;
-  return ITENS_CARENCIA.map(([nome, re]) => {
-    const l = p.carencia.linhas.find(l => re.test(norm(l.item)));
-    return l && l.prazos[col] ? `${nome} ${l.prazos[col]}` : "";
-  }).filter(Boolean).join(" • ");
-}
-
 function legenda(p, e) {
   const lista = ativos(e);
   if (lista.length < 2) return "";
@@ -47,8 +31,7 @@ const AUTO = {
   tipo: p => p.tipo || "",
   legenda,
   acomodacao: p => ({ Enfermaria: "Enfermaria (quarto compartilhado)", Apartamento: "Apartamento (quarto individual)" }[p.acomodacao] || p.acomodacao || ""),
-  coparticipacao: p => p.coparticipacao || "",
-  carencia,
+  coparticipacao: p => (p.coparticipacao || "").replace(/\s*\([^)]*\)$/, ""), // sem o percentual e o limite: ele passa isso à parte
   atencao: () => "",
   notaPreco: () => "",
 };
@@ -57,10 +40,6 @@ const campo = (p, nome, e) => p.txt[nome] ?? AUTO[nome](p, e);
 
 function sugestoes(p) {
   const s = [];
-  const parto = p.carencia?.linhas.find(l => /parto|obstet/.test(norm(l.item)));
-  if (parto?.prazos[p.colCarencia || 0]) s.push(`Parto: carência de ${parto.prazos[p.colCarencia || 0]}`);
-  const t = (p.regras_copart || []).find(r => /fisio|psico/.test(norm(r.item)) && r.pct && r.limite);
-  if (t) s.push(`Terapias: você paga ${t.pct}, até ${t.limite.replace(",00", "")} por item`);
   if (p.area) s.push(`Plano vendido em ${p.area.qtd} municípios: confira o seu`);
   if (p.acomodacao === "Enfermaria") s.push("Internação em quarto compartilhado");
   return s;
@@ -96,12 +75,12 @@ const naRegiao = (e, r) => e.regioes.includes(r) || (/v[áa]rias regi/i.test(r) 
 /* Nome completo do plano, para distinguir opções nas telas de escolha */
 const nomeCompleto = (p, e) => [campo(p, "operadora", e), campo(p, "titulo", e)].filter(Boolean).join(" ") || "Nova opção";
 
-/* Linhas do cartão, na ordem em que aparecem. No horizontal, todas as opções usam as mesmas linhas, para ficarem alinhadas. */
-const LINHAS = [["tipo", "Tipo"], ["hospitais", "Rede"], ["clinicas", "Clínicas"], ["laboratorios", "Laboratórios"], ["acomodacao", "Acomodação"], ["coparticipacao", "Coparticipação"], ["carencia", "Carência"], ["atencao", "Atenção"]];
+/* Linhas do cartão, na ordem em que aparecem; a rede vai por último, ocupando a largura toda. No horizontal, todas as opções usam as mesmas linhas, para ficarem alinhadas. */
+const LINHAS = [["tipo", "Tipo"], ["coparticipacao", "Coparticipação"], ["atencao", "Atenção"], ["hospitais", "Rede"], ["clinicas", "Clínicas"], ["laboratorios", "Laboratórios"]];
 function linhasDe(p, e) {
   const item = t => {
-    const m = /^(.*?)(\s—\s.*|\s\([^)]*\))?$/.exec(t);
-    return `<li>${esc(m[1])}${m[2] ? `<span>${esc(m[2])}</span>` : ""}</li>`;
+    const [, nome, onde, oque] = /^(.*?)(?:\s—\s(.*?))?(?:\s\(([^)]*)\))?$/.exec(t), detalhe = [onde, oque].filter(Boolean).join(" • ");
+    return `<li><b>${esc(nome)}</b>${detalhe ? `<span>${esc(detalhe)}</span>` : ""}</li>`;
   };
   const r = { tipo: tiposDe(e).length > 1 ? esc(campo(p, "tipo", e)) : "" };
   for (const tipo in TIPOS) {
@@ -112,7 +91,7 @@ function linhasDe(p, e) {
   if (!r.hospitais && !r.clinicas && !r.laboratorios && p.rede.hospitais.length)
     r.hospitais = Object.entries(TIPOS).filter(([t]) => p.rede[t].length)
       .map(([t, n]) => `${p.rede[t].length} ${p.rede[t].length === 1 ? { hospitais: "hospital", clinicas: "clínica", laboratorios: "laboratório" }[t] : n.toLowerCase()}`).join(", ");
-  for (const c of ["acomodacao", "coparticipacao", "carencia", "atencao"]) r[c] = esc(campo(p, c, e));
+  for (const c of ["coparticipacao", "atencao"]) r[c] = esc(campo(p, c, e));
   return r;
 }
 
@@ -131,23 +110,21 @@ const tiposDe = e => [...new Set(ativos(e).map(p => campo(p, "tipo", e)).filter(
 
 function opcoesHtml(ops, e) {
   const lado = e.formato === "horizontal", dados = ops.map(p => linhasDe(p, e));
-  // lado a lado, a rede vai por último: quem cobre menos hospitais não fica com um buraco no meio do cartão
-  const ordem = lado ? [...LINHAS.filter(([id]) => !(id in TIPOS)), ...LINHAS.filter(([id]) => id in TIPOS)] : LINHAS;
-  const usadas = ordem.filter(([id]) => dados.some(d => d[id]));
+  const usadas = LINHAS.filter(([id]) => dados.some(d => d[id]));
   const porLinha = lado ? { 1: 8, 2: 5, 3: 3 }[ops.length] || 2 : 5;
   // lado a lado, os preços ficam na mesma altura mesmo se só uma opção tem frase
-  const reserva = lado && ops.some(x => campo(x, "legenda", e));
+  const linhaTopo = (p, c) => { const t = campo(p, c, e); return t || (lado && ops.some(x => campo(x, c, e))) ? `<div class="${c}">${esc(t) || "&nbsp;"}</div>` : ""; };
   const cartoes = ops.map((p, k) => {
-    const t = total(p), n = vidas(p), leg = campo(p, "legenda", e), nota = campo(p, "notaPreco", e), oper = campo(p, "operadora", e);
+    const t = total(p), n = vidas(p), nota = campo(p, "notaPreco", e), oper = campo(p, "operadora", e);
     return `<section class="opcao${p.destaque ? " destaque" : ""}">
     ${p.destaque ? `<div class="selo">Minha leitura</div>` : ""}
-    <div class="topo"><div>${oper ? `<div class="operadora">${esc(oper)}</div>` : ""}<h2>${esc(campo(p, "titulo", e))}</h2>${leg || reserva ? `<div class="legenda">${esc(leg) || "&nbsp;"}</div>` : ""}</div>
+    <div class="topo"><div>${oper ? `<div class="operadora">${esc(oper)}</div>` : ""}<h2>${esc(campo(p, "titulo", e))}</h2>${linhaTopo(p, "acomodacao")}${linhaTopo(p, "legenda")}</div>
       <div class="preco">${t != null ? `${reais(t)}/mês` : "A confirmar"}${n ? `<small>${n === 1 ? "1 vida" : `total das ${n} vidas`}</small>` : ""}${nota ? `<small>${esc(nota)}</small>` : ""}</div></div>
     <div class="faixa">${pessoasHtml(p, e, porLinha)}</div>
-    <dl>${usadas.filter(([id]) => lado || dados[k][id]).map(([id, nome]) => `<div class="linha"><dt>${nome}</dt><dd class="${id}">${dados[k][id] || "—"}</dd></div>`).join("")}</dl>
+    <dl>${usadas.filter(([id]) => lado || dados[k][id]).map(([id, nome]) => `<div class="linha${id in TIPOS ? " rede" : ""}"><dt>${nome}</dt><dd class="${id}">${dados[k][id] || "—"}</dd></div>`).join("")}</dl>
   </section>`;
   }).join("");
-  const grade = lado ? ` style="grid-template-columns:repeat(${ops.length},minmax(0,1fr));grid-template-rows:repeat(${usadas.length + 2},auto) 1fr"` : "";
+  const grade = lado ? ` style="--colunas:${ops.length < 3 ? 2 : 1};grid-template-columns:repeat(${ops.length},minmax(0,1fr));grid-template-rows:repeat(${usadas.length + 2},auto) 1fr"` : "";
   return `<div class="opcoes"${grade}>${cartoes}</div>`;
 }
 
@@ -156,11 +133,10 @@ const AUTO_GERAL = {
     const nomes = [...new Set(e.regioes.map(local))];
     return nomes.length > 4 ? `${nomes.slice(0, 3).join(", ")} e mais ${nomes.length - 3}` : nomes.join(", ").replace(/, ([^,]*)$/, " e $1");
   },
-  sub: e => !ativos(e).length ? "Preço, rede, carência e o ponto de atenção de cada opção." : `${NUMEROS[ativos(e).length] || ativos(e).length + " opções"}${ativos(e).length > 1 ? " lado a lado" : ""}: preço, rede, carência e o ponto de atenção${ativos(e).length > 1 ? " de cada uma" : ""}.`,
+  sub: e => !ativos(e).length ? "Preço, acomodação e rede de cada opção." : `${NUMEROS[ativos(e).length] || ativos(e).length + " opções"}${ativos(e).length > 1 ? " lado a lado" : ""}: preço, acomodação e rede.`,
   nota: e => {
     const meses = [...new Set(ativos(e).map(p => p.mes).filter(Boolean))];
-    const reduzida = ativos(e).some(p => p.carencia && p.colCarencia > 0 && campo(p, "carencia", e));
-    return `${meses.length ? `Tabela de ${meses.join(", ").toLowerCase().replace(/(\D) (\d{4})/g, "$1 de $2")}. ` : ""}Preços, rede e carências podem mudar sem aviso da operadora.${reduzida ? " Redução de carência sujeita à análise da operadora." : ""}`;
+    return `${meses.length ? `Tabela de ${meses.join(", ").toLowerCase().replace(/(\D) (\d{4})/g, "$1 de $2")}. ` : ""}Preços e rede podem mudar sem aviso da operadora.`;
   },
 };
 const geral = (e, nome) => e.txt[nome] ?? AUTO_GERAL[nome](e);
