@@ -18,7 +18,7 @@ const centavos = v => Math.round((v + 1e-7) * 100) / 100;
 const somaVidas = p => p.precos.reduce((s, x) => s + x.valor * x.vidas, 0);
 /* O que o total tem além da soma das pessoas. As seguradoras cobram IOF por cima da tabela. */
 function cobrancas(p) {
-  const t = total(p), iof = p.iof && t != null ? centavos(t - somaVidas(p) - (p.taxa || 0)) : 0;
+  const t = total(p), iof = p.iof && p.conferido && t != null ? centavos(t - somaVidas(p) - (p.taxa || 0)) : 0;
   const inclui = [p.dental && "plano dental", iof > 0 && `IOF de ${reais(iof)}`, p.taxa && `taxa de inscrição de ${reais(p.taxa)}`].filter(Boolean);
   const lista = inclui.length > 1 ? inclui.slice(0, -1).join(", ") + " e " + inclui.at(-1) : inclui[0];
   return [lista && "com " + lista, p.notaPreco].filter(Boolean).join(". ");
