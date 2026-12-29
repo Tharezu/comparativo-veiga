@@ -2,9 +2,9 @@
 "use strict";
 const LIMITE_PIXELS = 16_000_000; // acima disso o iPhone se recusa a desenhar
 
-function pinta(arte) {
+function pinta(arte, vezes) {
   const b = arte.getBoundingClientRect(), largura = Math.round(b.width), altura = Math.ceil(b.height);
-  const escala = Math.min(2, Math.sqrt(LIMITE_PIXELS / (largura * altura)));
+  const escala = Math.min(vezes, Math.sqrt(LIMITE_PIXELS / (largura * altura)));
   const tela = Object.assign(document.createElement("canvas"), { width: Math.round(largura * escala), height: Math.round(altura * escala) });
   const c = tela.getContext("2d");
   c.fillStyle = getComputedStyle(arte).backgroundColor;
@@ -83,7 +83,9 @@ async function geraArquivos(e, tipo) {
   await Promise.all([["700", "Serif"], ["400", "Serif"], ["italic 400", "Serif"], ["400", "Sans"], ["600", "Sans"], ["700", "Sans"]].map(([p, f]) => document.fonts.load(`${p} 20px "Arte ${f}"`, "aç")));
   const m = document.querySelector("#medida");
   m.innerHTML = arteHtml(e).join("");
-  const paginas = [...m.children].map(pinta);
+  /* A imagem sai na resolução da tela do celular (1080 de largura). Maior do que isso, a galeria a encolhe mal e as letras finas perdem pedaços.
+     O PDF, que se amplia para ler, continua com o dobro. */
+  const paginas = [...m.children].map(a => pinta(a, tipo === "pdf" ? 2 : 1));
   m.innerHTML = "";
   const base = `Comparativo ${e.cliente || "cliente"} ${e.formato}`.replace(/[\\/:*?"<>|]/g, "");
   const r = tipo === "pdf" ? [{ nome: `${base}.pdf`, blob: await montaPdf(paginas) }]

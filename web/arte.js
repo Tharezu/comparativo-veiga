@@ -149,7 +149,7 @@ function arteHtml(e) {
   const pilulas = [[e.cliente, ""], [[n ? `${n} ${n === 1 ? "vida" : "vidas"}` : "", tiposDe(e).length === 1 ? tiposDe(e)[0] : ""].filter(Boolean).join(" • "), "clara"], [geral(e, "regiao"), "clara"]]
     .filter(x => x[0]).map(([t, c]) => `<span class="pilula ${c}">${esc(t)}</span>`).join("");
   const f = e.perfil;
-  return paginas.map((ops, i) => `<div class="arte ${e.formato}">
+  return paginas.map((ops, i) => `<div class="arte ${e.formato}${ops.length > 1 ? " cheia" : ""}">
     <header><div class="marca">${esc(f.marca)}</div><h1>${esc(e.titulo1)} <em>${esc(e.titulo2)}</em></h1>
       ${geral(e, "sub") ? `<p class="sub">${esc(geral(e, "sub"))}</p>` : ""}<div class="pilulas">${pilulas}</div></header>
     ${opcoesHtml(ops, e)}
