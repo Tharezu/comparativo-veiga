@@ -1,7 +1,6 @@
-versao 13
+versao 14
 casca 3
 apk https://raw.githubusercontent.com/Tharezu/comparativo-veiga/main/apk/ComparativoVeiga.apk#3
-682eb51fe10c8e03af1301a5e2695d153b555be1f36e09742c739b64b1429c8c __pycache__/leitor.cpython-312.pyc
 d771eb8dba600ce2910289df76bdc1bfa1f951d674cf6898e52e54e60bd82e6f aparelho.js
 9e4652cd1ada0eda18d308b4e2de9c2184f187a68d09304ce7d63204bcfad695 app.js
 3e26c3ffc5ff6ea9b276660b47b612e1dce3555217b9d9c6f4e8e86ab1bf60c0 arte.css
