@@ -11,6 +11,9 @@ const LINHAS_DE_PLANO = [
     ...["Barra da Tijuca", "Ilha do Governador", "Campo Grande", "Santa Cruz", "São Gonçalo", "Centro Rio", "Bangu", "Humaitá", "Tijuca", "Niterói", "Petrópolis", "Teresópolis"].map(b => [new RegExp(`\\bbairros?\\b.*\\b${norm(b)}\\b`), "pb", `Bairros ${b}`]),
     [/\bbronze\b.*\bpro\b|\bpro\b.*\bbronze\b/, "pr", "Bronze Pro"], [/\bprata\b.*\bpro\b|\bpro\b.*\bprata\b/, "pr", "Prata Pro"], [/\bouro\b.*\bpro\b|\bpro\b.*\bouro\b/, "pr", "Ouro Pro"],
     [/\bbronze\b/, "pt", "Bronze Brasil"], [/\bprata\b/, "pt", "Prata Mais"], [/\bouro\b/, "pt", "Ouro Mais"], [/\bdiamante\b/, "pt", "Diamante Mais"]]],
+  // Reembolso maior (R1, R2) não muda a rede. "Prata Mais" e "Ouro Mais" são de outra linha (adesão), que não está nas listas
+  [/\bamil\b/, [[/\bbronze rj mais\b/, "amil", "Bronze RJ Mais"], [/\bbronze rj\b/, "amil", "Bronze RJ"], [/\bprata (ii|2)\b/, "amil", "Prata II"], [/\bprata\b(?! mais)/, "amil", "Prata"], [/\bouro (ii|2)\b/, "amil", "Ouro II"], [/\bouro\b(?! mais)/, "amil", "Ouro"],
+    [/\bplatinum mais\b/, "amil", "Platinum Mais"], [/\bplatinum\b/, "amil", "Platinum"], [/\bs ?380\b/, "amil", "Amil S380"], [/\bs ?450\b/, "amil", "Amil S450"], [/\bs ?750\b/, "amil", "Amil S750"]]],
 ];
 const nadaNaRede = r => !r.hospitais.length && !r.clinicas.length && !r.laboratorios.length;
 const redeVazia = () => ({ hospitais: [], clinicas: [], laboratorios: [] });
@@ -34,9 +37,9 @@ const bairrosDe = (b, col) => typeof b === "string" ? b : Object.entries(b).filt
 function montaRede(lista, col) {
   const id = `${lista}|${col}`;
   if (!montadas.has(id)) {
-    const L = REDES.listas[lista], faz = t => L[t].filter(x => x[3][col] !== ".").map(([nome, r, bairro, cods, tb = ""]) =>
+    const L = REDES.listas[lista], faz = t => (L[t] || []).filter(x => x[3][col] !== ".").map(([nome, r, bairro, cods, tb = ""]) =>
       ({ nome, regiao: REDES.regioes[r], servicos: REDES.servicos[REDES.letras.indexOf(cods[col])].split("/").filter(Boolean), bairro: bairrosDe(bairro, col), tb }));
-    montadas.set(id, { id, fonte: L.fonte, rede: { hospitais: faz("h"), clinicas: [], laboratorios: faz("l") } });
+    montadas.set(id, { id, fonte: L.fonte, rede: { hospitais: faz("h"), clinicas: faz("c"), laboratorios: faz("l") } });
   }
   return montadas.get(id);
 }
